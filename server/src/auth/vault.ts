@@ -164,10 +164,16 @@ function createVault(options: { entries: Map<string, VaultEntry>; key: Buffer; d
   const { entries, key, dataPath } = options;
   let writeChain: Promise<void> = Promise.resolve();
 
-  function persist(): Promise<void> {
+  function persist(entry: VaultEntry): Promise<void> {
     const run = writeChain.then(async () => {
-      const snapshot = [...entries.values()].map(copyEntry);
+      const next = new Map(entries);
+      next.set(entry.account.id, copyEntry(entry));
+      const snapshot = [...next.values()].map(copyEntry);
       await writeAtomic(dataPath, encryptEntries(snapshot, key));
+      entries.clear();
+      for (const [id, stored] of next) {
+        entries.set(id, stored);
+      }
     });
     writeChain = run.then(
       () => undefined,
@@ -184,8 +190,7 @@ function createVault(options: { entries: Map<string, VaultEntry>; key: Buffer; d
       return entries.get(accountId)?.credential;
     },
     save(entry) {
-      entries.set(entry.account.id, copyEntry(entry));
-      return persist();
+      return persist(entry);
     },
   };
 }

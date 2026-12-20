@@ -140,6 +140,30 @@ describe('openVault', () => {
     expect(reopened.getCredential(fixtureAccount.id)).toBe(fixtureCredential);
   });
 
+  it('keeps memory unchanged when a disk write fails', async () => {
+    const dir = resolveVaultDir(tempRoot);
+    const vault = await openVault({ dir });
+    const blocker = join(dir, 'vault.bin.tmp');
+    await mkdir(blocker);
+    await expect(vault.save({ account: fixtureAccount, credential: fixtureCredential })).rejects.toThrow();
+    expect(vault.listAccounts()).toEqual([]);
+    expect(vault.getCredential(fixtureAccount.id)).toBeUndefined();
+
+    await rm(blocker, { recursive: true, force: true });
+    await vault.save({ account: fixtureAccount, credential: fixtureCredential });
+    await mkdir(blocker);
+    const updatedAccount: Account = { ...fixtureAccount, nickname: '写入失败不应生效' };
+    await expect(
+      vault.save({ account: updatedAccount, credential: parseCredential('fake-cred:updated-token') }),
+    ).rejects.toThrow();
+    expect(vault.listAccounts()).toEqual([fixtureAccount]);
+    expect(vault.getCredential(fixtureAccount.id)).toBe(fixtureCredential);
+
+    await rm(blocker, { recursive: true, force: true });
+    const reopened = await openVault({ dir });
+    expect(reopened.listAccounts()).toEqual([fixtureAccount]);
+  });
+
   it('starts empty when vault.bin is absent but vault.key exists', async () => {
     const dir = resolveVaultDir(tempRoot);
     const vault = await openVault({ dir });

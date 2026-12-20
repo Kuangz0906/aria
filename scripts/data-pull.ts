@@ -1,4 +1,4 @@
-import { cp, readdir, realpath, stat } from 'node:fs/promises';
+import { cp, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -86,7 +86,16 @@ async function main(): Promise<void> {
     return;
   }
   const totals = await measure(source);
-  await cp(source, target, { recursive: true, force: true });
+  const staging = join(repoRoot, '.data-pull-staging');
+  await rm(staging, { recursive: true, force: true });
+  try {
+    await cp(source, staging, { recursive: true, force: true });
+    await rm(target, { recursive: true, force: true });
+    await rename(staging, target);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
   const result = {
     ok: true,
     from: source,
