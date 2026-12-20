@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10、S11 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -290,15 +290,16 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S11 验证杠杆 ★
 
-- [ ] 依赖：S10。分支 `s11/verify-lever`，自 `main`。
-- [ ] 只改：`web/src/lib/probe/**`、`tests/e2e/**`、`.agents/skills/verify-musicflxrid/**`
-- [ ] 唯一改动：一套探针加一个项目验证 skill。探针量帧率、输入延迟、构建耗时和启动。skill 让一条命令就能驱动真实应用跑场景，并给出通过或失败。
-- [ ] 可见结果：boot 场景能被脚本跑通。带 `?probe=1` 的页面输出帧时间 JSON。
-- [ ] 单元：探针的统计函数。
-- [ ] 实机：skill 里的 boot 场景通过。
-- [ ] 性能：指标是探针自身的开销。探针是开着和关着各量一次帧率。基线是关探针。失败线是开探针后帧率下降超过 5%。
+- [x] 依赖：S10。分支 `s11/verify-lever`，自 `main`。
+- [x] 只改：`web/src/lib/probe/**`、`tests/e2e/**`、`.agents/skills/verify-musicflxrid/**`（实际执行：另加 `web/src/main.tsx` 一行 import，让 `?probe=1` 能启动探针；`tests/e2e/build-time.mjs` 量构建耗时。）
+- [x] 唯一改动：一套探针加一个项目验证 skill。探针量帧率、输入延迟、构建耗时和启动。skill 让一条命令就能驱动真实应用跑场景，并给出通过或失败。
+- [x] 可见结果：boot 场景能被脚本跑通。带 `?probe=1` 的页面输出帧时间 JSON。
+- [x] 单元：探针的统计函数。
+- [x] 实机：skill 里的 boot 场景通过。
+- [x] 性能：指标是探针自身的开销。探针是开着和关着各量一次帧率。基线是关探针。失败线是开探针后帧率下降超过 5%。
 - 规则：生成的 skill 与 pstack 的 60 个 skill 并列，不属于 pstack。此后每个带界面的切片把自己的实机场景加进去。
 - pstack：create-verification-skill、maintain-verification-skill。
+- 证据：提交 618b7cb，合并 98cf777；`npm run check` 全绿（typecheck + lint + vitest 11 + Python 49 + Node 28）；`node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot` 输出 ok:true、status 本地服务已连接、health 200、evidenceExists:true，清理后 doctor 退出 1 且 listeners 为空；`node tests/e2e/boot.mjs` ok:true，fps 144、inputLatency samples 5、boot 字段齐全；`node tests/e2e/probe-overhead.mjs` 3 轮下降 0.43/0/0%，中位数 0%，失败线 5%；`node tests/e2e/build-time.mjs` buildMs 3640–4045。
 
 #### S12 适配器契约与假适配器 ★
 
