@@ -14,6 +14,7 @@ PROTECTED = [
     "node_modules/react",
     "qq-bridge/.venv/pyvenv.cfg",
     "data/m0/qq-credential.json",
+    "data/m0/netease-cookie.txt",
     "qq-bridge/.device-cache",
     "qq-bridge/.device-cache.cache.json",
     ".env",

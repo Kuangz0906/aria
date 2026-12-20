@@ -8,8 +8,11 @@
   },
   "scripts": {
     "check": "npm run test",
-    "test": "uv run --project qq-bridge python -m unittest discover -s qq-bridge/tests",
+    "test": "npm run test:py && npm run test:node",
+    "test:py": "uv run --project qq-bridge python -m unittest discover -s qq-bridge/tests",
+    "test:node": "node --test tools/validate/netease-chain.test.ts",
     "m0:qq": "uv run --project qq-bridge python qq-bridge/src/m0_qq_chain.py",
+    "m0:netease": "node tools/validate/netease-chain.ts",
     "m0:play": "uv run --project qq-bridge python tools/validate/browser-play/serve.py"
   },
   "dependencies": {
