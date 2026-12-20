@@ -2,7 +2,7 @@
 
 ## 项目目标
 
-工作目标和规范以 `PRD.md` 为准。它是 v0.2，文档内标注"范围已确认"。一句话定位是自带 3D 沉浸式界面、不自带任何音源的个人音乐播放器。任务拆分在 `PLAN.md`，共 48 个切片，每片一个 git 隔离分支。
+工作目标和规范以 `PRD.md` 为准。它是 v0.2，文档内标注"范围已确认"。一句话定位是自带 3D 沉浸式界面、不自带任何音源的个人音乐播放器。任务拆分在 `PLAN.md`，共 48 个切片，每片一个 git 隔离分支。首版只接 QQ 音乐（2026-12-20 操作者决定，网易云暂缓）。
 
 阶段门。PRD 和计划都是规划文档。做规划时不写业务代码，不安装依赖，不初始化 git，不对平台接口发请求。进入实现需要用户明确说"开始"或"开始 Sxx"。用户回答了规划文档里的待确认问题，不等于同意开工。
 
@@ -19,4 +19,11 @@
 
 ## 构建与测试
 
-暂无。工作区还没有代码。工程搭好后，把 build、typecheck、lint 和测试命令补进本节。
+- `npm run check`：全部单元测试。2026-12-20 时是 Python 49 个 + Node 28 个。
+  - `npm run test:py`：`uv run --project qq-bridge python -m unittest discover -s qq-bridge/tests`
+  - `npm run test:node`：`node --test tools/validate/netease-chain.test.ts`
+- M0 验证脚本：
+  - `npm run m0:qq`：QQ 音乐五步链路（`--render-only` 可离线重出文档）。
+  - `npm run m0:netease`：网易云五步链路（`--render-only --decision "<文字>"` 可离线把操作者决定写回文档）。
+  - `npm run m0:play`：浏览器可播性探针服务。
+- typecheck 与 lint 尚未配置，随 S10 补。
