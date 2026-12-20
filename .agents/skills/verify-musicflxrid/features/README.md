@@ -1,0 +1,45 @@
+# MusicFlxRid verification map
+
+This directory is the maintained source for verifying the user-facing behavior of MusicFlxRid. Read the index before driving the app, then use the matching feature file as the recipe. Each UI slice adds its own scenarios here.
+
+## Baseline preconditions
+
+- Repo root is `D:\MusicFlxRid`; Node is 22 or newer; `node_modules/` is installed. The scripts use the local `playwright` package and system Chrome, falling back to Edge.
+- Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`. Before launch, `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` exits `1` with `ok: false` and empty `listeners`.
+- The scripts launch `npm run dev` themselves and stop that process tree before exiting. Drive only the instance your run started.
+- `data/` may stay empty; the app shell, health endpoint and probe need no seed data, login or vault.
+- Ports 5173 and 8787 are fixed and the Vite proxy targets 8787. Two instances cannot run side by side.
+
+## Driving conventions
+
+- Start every recipe from the baseline state unless its preconditions say otherwise.
+- Run every command literally from the repo root. Keep quoted paths and arguments unchanged.
+- Prefer the stable handles: `#server-status` (role `status`), `#probe-output`, `window.__probe.report()` on `?probe=1`, and `GET /api/health`.
+- Start with `verify.mjs boot` for the app shell and health proof; use `tests/e2e/boot.mjs` and `tests/e2e/probe-overhead.mjs` for probe numbers.
+- Launch and stop dev through the scripts, or through `npm run dev` plus `taskkill /pid <pid> /T /F` on the pid you started. Never kill by image name.
+- Keep proof artifacts under `.agents/skills/verify-musicflxrid/artifacts/`. Do not delete them during cleanup.
+
+## Proof and skip reporting
+
+- Capture the action and the resulting state, not only the final screen. The boot proof carries the rendered status text, the screenshot `artifacts/boot.png`, and the `/api/health` JSON.
+- Report measured numbers with their window: frame stats cover up to the last 300 rAF frames over a 3 s wait; probe overhead is the median drop over 3 alternating 3 s rounds.
+- Record the feature ID and the entry point used with every artifact.
+- Report an unreachable path with the attempted command and the unmet precondition, for example the `reasons` array from `doctor.mjs`.
+- Do not report a skipped entry point as verified through a different path.
+
+## Feature entry contract
+
+Each feature file starts with an H1 title and one paragraph describing the user-visible behavior. It then uses exactly four H2 sections in this order.
+
+1. `Sub-features` lists short IDs with one line for each behavior.
+2. `How to get to it (user POV)` lists every user entry point.
+3. `Driving it with verify-musicflxrid` starts with `Preconditions:` and uses labeled bullets that pair each user action with an exact command and observable result.
+4. `Gotchas` lists traps that can waste or invalidate a verification run.
+
+Keep implementation details out of the map. Name only user paths, stable handles, required state, commands, and observable proof.
+
+## Features
+
+- [App shell](./app-shell.md) covers the topbar brand, connection status states, and the `?probe=1` overlay.
+- [Health endpoint](./health-endpoint.md) covers `GET /api/health` direct on 8787, through the Vite proxy, and its unavailable state.
+- [Dev boot](./dev-boot.md) covers one-command dev launch, readiness, the scripted boot proof, probe reports and probe overhead.
