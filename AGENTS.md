@@ -19,11 +19,16 @@
 
 ## 构建与测试
 
-- `npm run check`：全部单元测试。2026-12-20 时是 Python 49 个 + Node 28 个。
+- `npm run check`：全部检查，依次是 typecheck、lint、vitest、Python 单测、Node 单测。
+  - `npm run typecheck`：`tsc -p tsconfig.json --noEmit`。TypeScript 用 6.0.3，因为 typescript-eslint 8 不支持 TS 7。
+  - `npm run lint`：`eslint .`
+  - `npm run test:unit`：`vitest run`
   - `npm run test:py`：`uv run --project qq-bridge python -m unittest discover -s qq-bridge/tests`
   - `npm run test:node`：`node --test tools/validate/netease-chain.test.ts`
+- 开发与实机验证：
+  - `npm run dev`：同时起前端（Vite，`127.0.0.1:5173`）和本地服务（Hono，`127.0.0.1:8787`）。`/api` 由 Vite 代理到本地服务。
+  - `node tools/validate/app-shell/verify.mjs`：起 dev、用真实浏览器读顶栏状态、查回环监听与遥测依赖。
 - M0 验证脚本：
   - `npm run m0:qq`：QQ 音乐五步链路（`--render-only` 可离线重出文档）。
   - `npm run m0:netease`：网易云五步链路（`--render-only --decision "<文字>"` 可离线把操作者决定写回文档）。
   - `npm run m0:play`：浏览器可播性探针服务。
-- typecheck 与 lint 尚未配置，随 S10 补。

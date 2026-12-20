@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -278,14 +278,15 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S10 应用骨架 ★
 
-- [ ] 依赖：S01、S02、S03 已有结论。分支 `s10/app-shell`，自 `main`。
-- [ ] 只改：`web/**`、`server/src/index.ts`、`server/src/http/health.ts`、`vite.config.ts`、`package.json`
-- [ ] 唯一改动：`npm run dev` 同时起前端和本地服务。服务只监听 `127.0.0.1`。页面能调通 `GET /api/health`。
-- [ ] 可见结果：浏览器里是深色空场景加顶栏，顶栏显示"本地服务已连接"。
-- [ ] 单元：health 处理器测试。
-- [ ] 实机：验证脚本打开页面并读到"已连接"。`netstat` 里只有 `127.0.0.1` 的监听，没有 `0.0.0.0`。`package.json` 里没有统计或遥测类依赖。
-- [ ] 性能：指标是冷启动到页面可交互。探针是 `probe app --scenario boot`。基线就是本切片。失败线是大于 3 秒。
+- [x] 依赖：S01、S02、S03 已有结论。分支 `s10/app-shell`，自 `main`。
+- [x] 只改：`web/**`、`server/src/index.ts`、`server/src/http/health.ts`、`vite.config.ts`、`package.json`（实际执行：另加 `server/src/http/health.test.ts`、`tsconfig.json`、`eslint.config.js`、`tools/validate/app-shell/verify.mjs`。前两个配置补 S01 未配的 typecheck 与 lint，verify.mjs 是实机验证脚本。）
+- [x] 唯一改动：`npm run dev` 同时起前端和本地服务。服务只监听 `127.0.0.1`。页面能调通 `GET /api/health`。
+- [x] 可见结果：浏览器里是深色空场景加顶栏，顶栏显示"本地服务已连接"。
+- [x] 单元：health 处理器测试。
+- [x] 实机：验证脚本打开页面并读到"已连接"。`netstat` 里只有 `127.0.0.1` 的监听，没有 `0.0.0.0`。`package.json` 里没有统计或遥测类依赖。
+- [x] 性能：指标是冷启动到页面可交互。探针是 `probe app --scenario boot`。基线就是本切片。失败线是大于 3 秒。
 - pstack：Feature、architect，由它定 `web/`、`server/`、`shared/` 三个目录的边界。
+- 证据：提交 e7fe1e4，合并 4fecb3b；`npm run check` 全绿（typecheck + lint + vitest 1 + Python 49 + Node 28）；`node tools/validate/app-shell/verify.mjs` 输出 `ok:true`、`healthOk:true`、`forbiddenDeps:[]`，listeners 只有 `127.0.0.1:5173` 与 `127.0.0.1:8787`；boot 2.4–2.6 s（4 次稳定运行），页面可交互 234–329 ms，失败线 3 s。首次运行 8.8 s 是一次性开销，已不可复现。TypeScript 从 7.1.2 降到 6.0.3，因为 typescript-eslint 8.76 不支持 TS 7。
 
 #### S11 验证杠杆 ★
 
