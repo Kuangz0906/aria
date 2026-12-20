@@ -1,0 +1,65 @@
+---
+name: verify-musicflxrid
+description: Drive the MusicFlxRid desktop web app (React page on http://127.0.0.1:5173 backed by the local Hono service on http://127.0.0.1:8787) in real Chrome or Edge, prove user-visible behavior of the app shell, health endpoint, dev boot and performance probe, and keep screenshot and JSON evidence. Use when changing MusicFlxRid UI, the loopback service, Vite dev setup or web/src/lib/probe, when adding a scenario after a UI slice, or when asked to verify the app end to end.
+---
+
+# verify-musicflxrid
+
+MusicFlxRid is a Windows-first personal music player. Today's surface is one page served by Vite plus a loopback Hono service, both started by `npm run dev`. This skill launches that stack, drives it in a real browser, and prints pass or fail JSON. Run every command from the repo root `D:\MusicFlxRid`. The feature map in `features/README.md` lists what can be proven and how.
+
+## Launch
+
+- Scripted launch, drive and teardown in one command: `node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot`
+- Manual launch: `npm run dev`. It runs Vite on `http://127.0.0.1:5173` (proxies `/api` to the service) and Hono on `http://127.0.0.1:8787` through `concurrently -k`.
+- Ready means all three hold: `http://127.0.0.1:5173/` serves the page, `#server-status` reads `本地服务已连接`, and `curl -s http://127.0.0.1:8787/api/health` returns `{"status":"ok","service":"musicflxrid"}`.
+- No login, seed data or `data/` contents are needed. Vault and library features added by later slices may change this; record the precondition in that feature file.
+- Teardown: stop only the process tree you started. On Windows that is `taskkill /pid <pid> /T /F` with the pid of your `npm run dev` process. `scripts/verify.mjs`, `tests/e2e/boot.mjs` and `tests/e2e/probe-overhead.mjs` do this for the child they spawn.
+
+## Doctor
+
+`node .agents/skills/verify-musicflxrid/scripts/doctor.mjs`
+
+Read-only. It reads `netstat -ano`, requires a TCP LISTENING row for 5173 and 8787 bound to `127.0.0.1`, and GETs `http://127.0.0.1:8787/api/health`. It prints one JSON line `{ ok, listeners, health, reasons }` and exits `0` only when every check passes. Exit `1` with empty `listeners` is the expected answer before a launch. A non-empty `reasons` array names each failed check. Run it before driving an instance you did not start.
+
+## Drive
+
+The harness is Node 22 plus Playwright from `devDependencies`, driving installed Google Chrome (`channel: 'chrome'`) and falling back to Microsoft Edge (`channel: 'msedge'`). Stable handles:
+
+- `#server-status`, role `status`: connection text `正在连接本地服务`, `本地服务已连接`, or `本地服务未连接`.
+- `#probe-output`: JSON readout on pages opened with `?probe=1`; the same data is at `window.__probe.report()`.
+- `GET /api/health`: direct on 8787 or through the Vite proxy on 5173.
+
+Recipes:
+
+- Boot proof: `node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot`
+- Probe boot report: `node tests/e2e/boot.mjs`
+- Probe overhead: `node tests/e2e/probe-overhead.mjs`
+- Build time: `node tests/e2e/build-time.mjs`
+- Shared helper: `tests/e2e/lib/run-dev.mjs` exports `startDev()`, `waitForHttp(url, { deadline, child })`, `killTree(child)`, `WEB_URL`, `HEALTH_URL`.
+- Manual drive: run `npm run dev` in one terminal, `doctor.mjs` in another, then a Playwright script that launches Chrome or Edge, opens `http://127.0.0.1:5173/`, and waits for `#server-status` to read `本地服务已连接`.
+
+Ports 5173 and 8787 are fixed, so two instances cannot run side by side. Stop your instance before launching another.
+
+## Evidence
+
+- Artifact directory: `.agents/skills/verify-musicflxrid/artifacts/`. `verify.mjs boot` writes `artifacts/boot.png`, a viewport screenshot taken after `#server-status` reads `本地服务已连接`, showing the `MusicFlxRid` brand and the green status.
+- Every script prints one JSON line on stdout. Keep that line and the exit code as proof.
+- Proof standards: drive the real user path in a real browser. Read the rendered `#server-status` text and the real `GET /api/health` response; do not call internal setters or test-only endpoints and do not mock the service. A boot proof carries both the screenshot and the JSON line. Performance numbers carry the sample window: 3 seconds of rAF frames, probe overhead judged on the median of 3 alternating rounds.
+- Record the command and the feature ID from `features/` with each artifact. A failed run reports `ok: false` with an `error` or `reasons` field and exit code `1`.
+- Evidence survives cleanup. The scripts never delete `artifacts/`.
+
+## Cleanup
+
+- Each script stops the dev tree it spawned in its `finally` block (`taskkill /pid <pid> /T /F` on Windows, process-group SIGTERM elsewhere) after closing the browser, then exits.
+- Manual instance: press Ctrl+C in its terminal, or run `taskkill /pid <pid> /T /F` with the pid you started. Never kill by image name such as `node.exe`, `npm` or `chrome.exe`.
+- After cleanup, `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` exits `1` with empty `listeners`, and `artifacts/boot.png` still exists.
+- If the doctor reports a listener you did not start, find the owning pid with `netstat -ano | grep -E ":(5173|8787) "` and stop that pid only.
+
+## Helpers
+
+- `node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot` launches dev, proves the boot scenario, writes `artifacts/boot.png`, stops dev. Prints `{ ok, scenario, status, interactiveMs, health, evidence, evidenceExists }`, exits `0` or `1`. Any other scenario argument prints `{ ok: false, scenario, error }` and exits `1`.
+- `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` is read-only. Prints `{ ok, listeners: { web, server }, health: { statusCode, body, error }, reasons }`, exits `0` or `1`.
+- `node tests/e2e/boot.mjs` launches dev, opens `?probe=1`, waits for connected plus 3 s, reads `window.__probe.report()`. Prints `{ ok, interactiveMs, frames, inputLatency, boot }`, exits `0` or `1`.
+- `node tests/e2e/probe-overhead.mjs` launches dev and one browser, runs 3 alternating probe-off and probe-on rounds of 3 s each. Prints `{ ok, rounds, medianDropPct }`, exits `0` or `1`.
+- `node tests/e2e/build-time.mjs` runs `npx vite build` from the repo root and prints `{ ok, buildMs, exitCode, timedOut }`, exits `0` or `1`. `buildMs` is wall time from spawn to exit.
+- `tests/e2e/lib/run-dev.mjs` is the shared module those scripts import. It is not run directly.
