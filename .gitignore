@@ -1,0 +1,29 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-server/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# 本地数据：账号凭证（加密）、曲库、封面缓存，一律不进版本库
+data/
+
+# 本地环境
+.env
+.env.*
+!.env.example
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# 本地验证与测试产物
+qq-bridge/.device-cache*
+playwright-report/
+test-results/

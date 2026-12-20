@@ -1,0 +1,11 @@
+[project]
+name = "musicflxrid-qq-bridge"
+version = "0.1.0"
+description = "QQ 音乐适配器：独立 Python 子进程，封装 qqmusic-api-python"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "qqmusic-api-python",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "qrcode[pil]>=8.0",
+]

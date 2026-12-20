@@ -1,0 +1,22 @@
+# D:\MusicFlxRid 工作区说明
+
+## 项目目标
+
+工作目标和规范以 `PRD.md` 为准。它是 v0.2，文档内标注"范围已确认"。一句话定位是自带 3D 沉浸式界面、不自带任何音源的个人音乐播放器。任务拆分在 `PLAN.md`，共 48 个切片，每片一个 git 隔离分支。
+
+阶段门。PRD 和计划都是规划文档。做规划时不写业务代码，不安装依赖，不初始化 git，不对平台接口发请求。进入实现需要用户明确说"开始"或"开始 Sxx"。用户回答了规划文档里的待确认问题，不等于同意开工。
+
+## pstack
+
+本工作区使用 pstack。它是 60 个 skill 的原样拷贝，安装在 `.agents/skills/`，来源是 `D:\pstack`（v0.15.51）。
+
+- 不要就地修改这些 skill。需要更新时从 `D:\pstack\skills` 重新拷贝。
+- `.agents/README.md` 和 `.agents/docs/` 是 pstack 自己的文档，不是本项目的。
+- 非简单任务默认走 `poteto-mode`，先读 `.agents/skills/poteto-mode/SKILL.md`。
+- 绝大多数 skill 带 `disable-model-invocation: true`。只在用户点名或 `poteto-mode` 路由到它时才运行。
+- 模型配置在 `~/.agents/pstack-models.md`。当前所有角色都是 `inherit-parent`，因为 ZCode 的 Agent 工具不能为单个子代理指定模型。这种配置下 `arena` 的跨厂商评审不会运行，在结果里照实说明。
+- pstack 的 Autonomy 一节说外部操作不必询问。在本工作区它不改变默认规则，对外发布或难以撤销的操作先向用户确认。
+
+## 构建与测试
+
+暂无。工作区还没有代码。工程搭好后，把 build、typecheck、lint 和测试命令补进本节。
