@@ -9,7 +9,8 @@
   "scripts": {
     "check": "npm run test",
     "test": "uv run --project qq-bridge python -m unittest discover -s qq-bridge/tests",
-    "m0:qq": "uv run --project qq-bridge python qq-bridge/src/m0_qq_chain.py"
+    "m0:qq": "uv run --project qq-bridge python qq-bridge/src/m0_qq_chain.py",
+    "m0:play": "uv run --project qq-bridge python tools/validate/browser-play/serve.py"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
