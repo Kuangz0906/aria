@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test:unit": "vitest run",
+    "test:contract": "vitest run server/tests/contract",
     "check": "npm run typecheck && npm run lint && npm run test:unit && npm run test",
     "test": "npm run test:py && npm run test:node",
     "test:py": "uv run --project qq-bridge python -m unittest discover -s qq-bridge/tests",

@@ -15,7 +15,7 @@ export default defineConfig({
   build: { outDir: '../dist', emptyOutDir: true },
   test: {
     root: projectRoot,
-    include: ['server/src/**/*.test.ts', 'web/src/**/*.test.ts'],
+    include: ['server/src/**/*.test.ts', 'server/tests/**/*.test.ts', 'web/src/**/*.test.ts'],
     environment: 'node',
   },
 });
