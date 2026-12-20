@@ -1,0 +1,52 @@
+import { useEffect, useState } from 'react';
+import { fetchHealth } from './api/health.ts';
+
+type Connection = 'connecting' | 'connected' | 'disconnected';
+
+const STATUS_TEXT: Record<Connection, string> = {
+  connecting: '正在连接本地服务',
+  connected: '本地服务已连接',
+  disconnected: '本地服务未连接',
+};
+
+const RETRY_MS = 500;
+
+export function App() {
+  const [connection, setConnection] = useState<Connection>('connecting');
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const connect = async () => {
+      try {
+        await fetchHealth();
+        if (cancelled) return;
+        setConnection('connected');
+      } catch {
+        if (cancelled) return;
+        setConnection('disconnected');
+        timer = setTimeout(connect, RETRY_MS);
+      }
+    };
+
+    void connect();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <div className="app">
+      <div className="scene" aria-hidden="true" />
+      <header className="topbar">
+        <h1 className="brand">MusicFlxRid</h1>
+        <span id="server-status" role="status" className={`status status--${connection}`}>
+          {STATUS_TEXT[connection]}
+        </span>
+      </header>
+    </div>
+  );
+}
