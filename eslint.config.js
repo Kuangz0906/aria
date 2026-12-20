@@ -8,6 +8,6 @@ export default tseslint.config(
     ignores: ['dist/**', 'node_modules/**', 'data/**', 'qq-bridge/**', 'tools/**', '.agents/**', '.zcode/**', '.audit/**'],
   },
   {
-    files: ['web/src/**/*.{ts,tsx}', 'server/src/**/*.ts', 'shared/src/**/*.ts', 'server/tests/**/*.ts', 'vite.config.ts'],
+    files: ['web/src/**/*.{ts,tsx}', 'server/src/**/*.ts', 'shared/src/**/*.ts', 'server/tests/**/*.ts', 'scripts/**/*.ts', 'vite.config.ts'],
   },
 );

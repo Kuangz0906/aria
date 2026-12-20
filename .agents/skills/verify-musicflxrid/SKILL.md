@@ -35,6 +35,7 @@ Recipes:
 - Probe boot report: `node tests/e2e/boot.mjs`
 - Probe overhead: `node tests/e2e/probe-overhead.mjs`
 - Build time: `node tests/e2e/build-time.mjs`
+- Vault check: `node .agents/skills/verify-musicflxrid/scripts/vault-check.mjs` (port 8797, temp data dir, fake login, restart, encrypted file inspection)
 - Shared helper: `tests/e2e/lib/run-dev.mjs` exports `startDev()`, `waitForHttp(url, { deadline, child })`, `killTree(child)`, `WEB_URL`, `HEALTH_URL`.
 - Manual drive: run `npm run dev` in one terminal, `doctor.mjs` in another, then a Playwright script that launches Chrome or Edge, opens `http://127.0.0.1:5173/`, and waits for `#server-status` to read `本地服务已连接`.
 
@@ -62,4 +63,5 @@ Ports 5173 and 8787 are fixed, so two instances cannot run side by side. Stop yo
 - `node tests/e2e/boot.mjs` launches dev, opens `?probe=1`, waits for connected plus 3 s, reads `window.__probe.report()`. Prints `{ ok, interactiveMs, frames, inputLatency, boot }`, exits `0` or `1`.
 - `node tests/e2e/probe-overhead.mjs` launches dev and one browser, runs 3 alternating probe-off and probe-on rounds of 3 s each. Prints `{ ok, rounds, medianDropPct }`, exits `0` or `1`.
 - `node tests/e2e/build-time.mjs` runs `npx vite build` from the repo root and prints `{ ok, buildMs, exitCode, timedOut }`, exits `0` or `1`. `buildMs` is wall time from spawn to exit.
+- `node .agents/skills/verify-musicflxrid/scripts/vault-check.mjs` starts the service on `127.0.0.1:8797` with a temp `MFR_DATA_DIR` and `MFR_DEV_FAKE_LOGIN=1`, runs fake login, checks the encrypted vault files and captured logs for plaintext, restarts without the dev route, and prints `{ ok, port, firstLoadMs, secondLoadMs, accountId, accountsAfterRestart, vaultFiles, ciphertextLeaksPlaintext, logLeaksPlaintext, devRouteDisabledAfterRestart }`, exits `0` or `1`. On failure it prints `{ ok: false, error }`.
 - `tests/e2e/lib/run-dev.mjs` is the shared module those scripts import. It is not run directly.
