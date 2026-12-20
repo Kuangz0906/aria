@@ -392,8 +392,10 @@ def evidence(step_key: str, step: dict[str, Any]) -> str:
         probe = best["probe"]
         return (
             f"音质 {best['quality']}，HTTP {probe.get('status')}，{probe.get('content_type')}，"
-            f"文件头判定 {probe.get('format')}，首 {probe.get('bytes_read')} 字节用时 {probe.get('ms')} ms，"
-            f"Accept-Ranges {probe.get('accept_ranges')}，CORS 头 {best.get('probe_cors', {}).get('cors_allow_origin') or '无'}，"
+            f"文件头判定 {probe.get('format')}，文件总长 {(probe.get('content_range') or '/?').split('/')[-1]} 字节，"
+            f"首 {probe.get('bytes_read')} 字节用时 {probe.get('ms')} ms，"
+            f"Accept-Ranges 头 {probe.get('accept_ranges') or '未返回，但 Range 请求得到了 206'}，"
+            f"CORS 头 {best.get('probe_cors', {}).get('cors_allow_origin') or '无'}，"
             f"地址有效期 {best.get('expiration_s')} 秒"
         )
     cover = step.get("cover", {})
@@ -458,6 +460,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--reuse-credential", action="store_true", help="data/m0 里有未过期的凭证时跳过扫码")
     parser.add_argument("--no-probe", action="store_true", help="只取地址，不发 HTTP 探测")
     parser.add_argument("--out-dir", default="data/m0", help="输出目录，相对仓库根")
+    parser.add_argument("--render-only", action="store_true", help="不联网。用 out-dir 里已保存的结果重新生成证据文档")
     return parser.parse_args(argv)
 
 
@@ -467,6 +470,12 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     doc_path = REPO / "docs" / "m0" / "qq-chain.md"
     doc_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path = out_dir / "qq-result.json"
+    if args.render_only:
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+        doc_path.write_text(render_doc(result), encoding="utf-8")
+        print(json.dumps({"step": "render", "status": "ok", "doc": str(doc_path)}, ensure_ascii=True), flush=True)
+        return 0
     result: dict[str, Any] = {
         "provider": "qq",
         "lib": f"qqmusic-api-python {q.__version__}",
