@@ -66,7 +66,8 @@ const USAGE = `M0 技术验证。网易云音乐五步链路，限时一次。
   --reuse-cookie        data/m0 里有登录态时跳过扫码
   --no-probe            只取地址，不发 HTTP 探测
   --out-dir <目录>      输出目录，相对仓库根，默认 data/m0
-  --render-only         不联网。用已保存的结果重新生成证据文档`
+  --render-only         不联网。用已保存的结果重新生成证据文档
+  --decision "<文字>"   只配合 --render-only。把操作者的决定写进已保存的结果和文档`
 
 // 值等同于登录态的键。命中就整值打码，不留长度。键名先规范化，所以 MUSIC_U 与 music_u 算同一个。
 const CREDENTIAL_KEYS = new Set(
@@ -750,6 +751,7 @@ function humanList(items: unknown[]): string {
 export function evidence(stepKey: string, step: Dict): string {
   // 把一步的证据写成一句话。不含歌单名、歌曲名与账号。
   if (stepKey === 'login') {
+    if (!step.ok) return '没有拿到登录态'
     return `${step.reused ? '复用已有登录态' : '扫码成功'}，MUSIC_U 长度 ${step.music_u_len ?? '-'}，cookie 名 ${humanList(step.cookie_names ?? [])}`
   }
   if (stepKey === 'account') return `登录态有效，uid ${step.uid_masked ?? '-'}，vipType ${step.vip_type ?? '-'}`
@@ -826,6 +828,8 @@ export function renderDoc(result: Dict): string {
     '| 项目 | 内容 |',
     '| --- | --- |',
     `| 判定 | ${verdictOf(result)} |`,
+    // "未完成"只说明没人扫码，平台能不能用仍然未知。操作者后来的决定单独一行，不改写上面的判定。
+    ...(result.operator_decision ? [`| 操作者决定 | ${result.operator_decision} |`] : []),
     `| 结论 | ${result.ok ? '五步全部通过' : '未全部通过，见失败步骤'} |`,
     `| 库 | ${result.lib ?? '-'}，非官方 |`,
     `| 登录方式 | 扫码，App 扫 \`${LOGIN_URL}…\` |`,
@@ -890,6 +894,7 @@ function parseCli(argv: string[]): Dict {
       'no-probe': { type: 'boolean' },
       'out-dir': { type: 'string', default: 'data/m0' },
       'render-only': { type: 'boolean' },
+      decision: { type: 'string', default: '' },
       help: { type: 'boolean', short: 'h' },
     },
   })
@@ -966,7 +971,9 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
       return 2
     }
     const result = JSON.parse(fs.readFileSync(resultPath, 'utf8'))
+    if (args.decision) result.operator_decision = scrub(args.decision)
     fs.writeFileSync(deps.docPath, renderDoc(result))
+    if (args.decision) fs.writeFileSync(resultPath, JSON.stringify(redact(result), null, 2))
     process.stdout.write(`${JSON.stringify({ step: 'render', status: 'ok', doc: deps.docPath })}\n`)
     return 0
   }

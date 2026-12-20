@@ -593,7 +593,8 @@ test('离线排练：取流两次都不通时，写明卡在第四步，判定�
 
 test('离线排练：一直没人扫码时，等到时限退出，判定未完成', async (t) => {
   const { outDir, docPath, lines, deps } = rehearsal(t)
-  const api = fakeApi([], {
+  const calls: string[] = []
+  const api = fakeApi(calls, {
     login_qr_key: () => ok({ code: 200, data: { unikey: 'UNIKEYSECRETVALUE' } }),
     login_qr_check: () => ok({ code: 801 }),
   })
@@ -604,8 +605,26 @@ test('离线排练：一直没人扫码时，等到时限退出，判定未完�
   const doc = fs.readFileSync(docPath, 'utf8')
   assert.match(doc, /\| 判定 \| 未完成 \|/)
   assert.match(doc, /\| 失败步骤 \| 1 扫码登录 \|/)
+  assert.match(doc, /\| 1 扫码登录 \| 失败 \| - \| 没有拿到登录态 \|/)
   assert.match(doc, /等待 0.05 秒没有人扫码/)
   assert.equal(lines().map((line) => JSON.parse(line)).at(-1)?.verdict, '未完成')
+  assert.ok(calls.every((name) => name === 'login_qr_key' || name === 'login_qr_check'), '没有登录态时不该发出后面几步的调用')
+
+  // 事后可以用 --decision 把操作者的决定补进文档。这一步不联网。
+  const rendered = await main(['--out-dir', outDir, '--render-only', '--decision', '2026-12-20 操作者：首版只做 QQ 音乐，网易云暂缓'], {
+    ...deps,
+    loadApi: async () => {
+      throw new Error('--render-only 不该加载接口')
+    },
+  })
+  assert.equal(rendered, 0)
+  const decided = fs.readFileSync(docPath, 'utf8')
+  assert.match(decided, /\| 判定 \| 未完成 \|/)
+  assert.match(decided, /\| 操作者决定 \| 2026-12-20 操作者：首版只做 QQ 音乐，网易云暂缓 \|/)
+  assert.match(decided, /\| 失败步骤 \| 1 扫码登录 \|/)
+  const saved = JSON.parse(fs.readFileSync(path.join(outDir, 'netease-result.json'), 'utf8'))
+  assert.equal(saved.operator_decision, '2026-12-20 操作者：首版只做 QQ 音乐，网易云暂缓')
+  assert.equal(saved.verdict, '未完成')
 })
 
 test('离线排练：登录态失效时停在 1b，不会再去拉歌单', async (t) => {
