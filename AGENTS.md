@@ -23,6 +23,7 @@
   - `npm run typecheck`：`tsc -p tsconfig.json --noEmit`。TypeScript 用 6.0.3，因为 typescript-eslint 8 不支持 TS 7。
   - `npm run lint`：`eslint .`
   - `npm run test:unit`：`vitest run`
+  - `npm run test:contract`：`vitest run server/tests/contract`，适配器契约套件（失败线 5 秒）
   - `npm run test:py`：`uv run --project qq-bridge python -m unittest discover -s qq-bridge/tests`
   - `npm run test:node`：`node --test tools/validate/netease-chain.test.ts`
 - 开发与实机验证：

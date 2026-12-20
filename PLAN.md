@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10、S11 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10、S11、S12 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -303,14 +303,15 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S12 适配器契约与假适配器 ★
 
-- [ ] 依赖：S10。分支 `s12/provider-contract`，自 `main`。
-- [ ] 只改：`shared/src/**`、`server/src/providers/types.ts`、`server/src/providers/fake.ts`、`server/src/providers/registry.ts`、`server/tests/contract/**`
-- [ ] 唯一改动：把 PRD §8 的数据模型和 §9.2 的 `ProviderAdapter` 接口落成类型，补上错误分类，写一套契约测试。假适配器通过测试。
-- [ ] 可见结果：`GET /api/providers` 返回含 `fake`。契约测试全绿。
-- [ ] 单元：契约测试覆盖七个方法和四类错误。四类错误是未登录、不可播放、限流、网络。
-- [ ] 实机：`curl http://127.0.0.1:8787/api/providers` 返回含 `fake`。
-- [ ] 性能：指标是契约套件的耗时。探针是 `npm test -- contract`。基线就是本切片。失败线是大于 5 秒，之后每个适配器切片都会被它拖慢。
+- [x] 依赖：S10。分支 `s12/provider-contract`，自 `main`。
+- [x] 只改：`shared/src/**`、`server/src/providers/types.ts`、`server/src/providers/fake.ts`、`server/src/providers/registry.ts`、`server/tests/contract/**`（实际执行：另加 `server/src/http/providers.ts` 路由与 `server/src/index.ts` 挂载，让 `GET /api/providers` 可用；另改 `tsconfig.json`、`vite.config.ts`、`eslint.config.js` 收录 `shared` 与 `server/tests`；`package.json` 加 `test:contract` 脚本。）
+- [x] 唯一改动：把 PRD §8 的数据模型和 §9.2 的 `ProviderAdapter` 接口落成类型，补上错误分类，写一套契约测试。假适配器通过测试。
+- [x] 可见结果：`GET /api/providers` 返回含 `fake`。契约测试全绿。
+- [x] 单元：契约测试覆盖七个方法和四类错误。四类错误是未登录、不可播放、限流、网络。
+- [x] 实机：`curl http://127.0.0.1:8787/api/providers` 返回含 `fake`。
+- [x] 性能：指标是契约套件的耗时。探针是 `npm test -- contract`。基线就是本切片。失败线是大于 5 秒，之后每个适配器切片都会被它拖慢。
 - pstack：architect、typescript-best-practices。
+- 证据：提交 9972893，合并 8501d08；`npm run check` 退出 0（typecheck、lint、vitest 26 个、Python 49、Node 28）；`npm run test:contract` 2 文件 15 测试通过，耗时 383ms，失败线 5 秒；实机 `curl -i http://127.0.0.1:8787/api/providers` 返回 200 `{"providers":["fake"]}`，`/api/health` 正常，`netstat` 显示仅 `127.0.0.1:8787` 监听。与计划文字的偏差：`npm test -- contract` 在当前脚本结构下会被拼到 `test:node` 后面，改用 `npm run test:contract`；PRD §9.2 的 `createLoginQr` 没有返回 `pollLoginQr(key)` 所需的 key，类型里补了 `key` 字段；`getStreamUrl` 的返回 `quality` 收窄为 `ResolvedQuality`，`'auto'` 不会出现在结果里。
 
 #### S13 凭证保险箱 ★
 
