@@ -119,6 +119,33 @@ function edgeLength(from: Point, to: Point): number {
   return Math.hypot(to.x - from.x, to.y - from.y);
 }
 
+function quadsOverlap(a: readonly Point[], b: readonly Point[]): boolean {
+  for (const quad of [a, b]) {
+    for (let index = 0; index < quad.length; index += 1) {
+      const from = quad[index];
+      const to = quad[(index + 1) % quad.length];
+      const normalX = -(to.y - from.y);
+      const normalY = to.x - from.x;
+      let minA = Number.POSITIVE_INFINITY;
+      let maxA = Number.NEGATIVE_INFINITY;
+      let minB = Number.POSITIVE_INFINITY;
+      let maxB = Number.NEGATIVE_INFINITY;
+      for (const point of a) {
+        const projection = point.x * normalX + point.y * normalY;
+        if (projection < minA) minA = projection;
+        if (projection > maxA) maxA = projection;
+      }
+      for (const point of b) {
+        const projection = point.x * normalX + point.y * normalY;
+        if (projection < minB) minB = projection;
+        if (projection > maxB) maxB = projection;
+      }
+      if (maxA <= minB || maxB <= minA) return false;
+    }
+  }
+  return true;
+}
+
 export function createWallLabels(container: HTMLElement): WallLabels {
   const element = document.createElement('div');
   element.className = 'wall-labels';
@@ -167,6 +194,44 @@ export function createWallLabels(container: HTMLElement): WallLabels {
     const fadeDistance = layout.angularStep * 6;
     const candidates: Candidate[] = [];
 
+    function quadFor(pose: WallPose, focused: boolean): [Point, Point, Point, Point] | null {
+      const poseScale = focused ? FOCUS_SCALE : 1;
+      const poseDistance = focused ? FOCUS_ADVANCE : 0;
+      const frontDist = poseDistance + COVER_DEPTH * poseScale;
+      const poseSin = Math.sin(pose.angle);
+      const poseCos = Math.cos(pose.angle);
+      const localX = pose.x - poseSin * frontDist;
+      const localZ = pose.z + poseCos * frontDist;
+      position.set(localX, pose.y, localZ);
+      euler.set(0, pose.rotationY, 0);
+      quaternion.setFromEuler(euler);
+      scale.set(poseScale, poseScale, poseScale);
+      localMatrix.compose(position, quaternion, scale);
+      worldMatrix.multiplyMatrices(groupMatrix, localMatrix);
+      const corners: [Point, Point, Point, Point] = [
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+      ];
+      for (let index = 0; index < 4; index += 1) {
+        const [unitX, unitY] = LOCAL_CORNERS[index];
+        corner.set(unitX * layout.cardWidth, unitY * layout.cardHeight, 0).applyMatrix4(worldMatrix);
+        cameraSpace.copy(corner).applyMatrix4(camera.matrixWorldInverse);
+        if (cameraSpace.z >= 0) return null;
+        ndc.copy(cameraSpace).applyMatrix4(camera.projectionMatrix);
+        if (ndc.z < -1 || ndc.z > 1) return null;
+        corners[index].x = (ndc.x * 0.5 + 0.5) * width;
+        corners[index].y = (0.5 - ndc.y * 0.5) * height;
+      }
+      return corners;
+    }
+
+    const focusQuad =
+      focusPose !== undefined && !focusPose.fill && focusPose.track !== null
+        ? quadFor(focusPose, true)
+        : null;
+
     for (const pose of layout.poses) {
       if (pose.fill || pose.track === null) continue;
       const viewDistance = Math.abs(wrapAngle(pose.angle - viewAngle));
@@ -201,37 +266,9 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         continue;
       }
 
-      position.set(localX, pose.y, localZ);
-      euler.set(0, pose.rotationY, 0);
-      quaternion.setFromEuler(euler);
-      scale.set(poseScale, poseScale, poseScale);
-      localMatrix.compose(position, quaternion, scale);
-      worldMatrix.multiplyMatrices(groupMatrix, localMatrix);
-
-      const corners: [Point, Point, Point, Point] = [
-        { x: 0, y: 0 },
-        { x: 0, y: 0 },
-        { x: 0, y: 0 },
-        { x: 0, y: 0 },
-      ];
-      let visible = true;
-      for (let index = 0; index < 4; index += 1) {
-        const [unitX, unitY] = LOCAL_CORNERS[index];
-        corner.set(unitX * layout.cardWidth, unitY * layout.cardHeight, 0).applyMatrix4(worldMatrix);
-        cameraSpace.copy(corner).applyMatrix4(camera.matrixWorldInverse);
-        if (cameraSpace.z >= 0) {
-          visible = false;
-          break;
-        }
-        ndc.copy(cameraSpace).applyMatrix4(camera.projectionMatrix);
-        if (ndc.z < -1 || ndc.z > 1) {
-          visible = false;
-          break;
-        }
-        corners[index].x = (ndc.x * 0.5 + 0.5) * width;
-        corners[index].y = (0.5 - ndc.y * 0.5) * height;
-      }
-      if (!visible) continue;
+      const corners = quadFor(pose, focused);
+      if (corners === null) continue;
+      if (!focused && focusQuad !== null && quadsOverlap(corners, focusQuad)) continue;
 
       const averageEdge =
         (edgeLength(corners[0], corners[1]) +
