@@ -91,7 +91,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   };
   const cards = new THREE.InstancedMesh(geometry, material, layout.poses.length);
 
-  const coverGeometry = new THREE.PlaneGeometry(layout.cardWidth * 0.98, layout.cardHeight * 0.98);
+  const coverGeometry = new THREE.PlaneGeometry(layout.cardWidth, layout.cardHeight);
   const coverMaterial = new THREE.ShaderMaterial({
     uniforms: { map: { value: coverAtlas.texture } },
     vertexShader: `
