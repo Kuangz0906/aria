@@ -1,7 +1,7 @@
 .playbar {
   --cover-accent: 148 163 184;
-  --accent-wash: rgb(var(--cover-accent) / 0.3);
-  --accent-line: rgb(var(--cover-accent) / 0.62);
+  --accent-wash: rgb(var(--cover-accent) / 0.42);
+  --accent-line: rgb(var(--cover-accent) / 0.72);
 
   position: fixed;
   left: 50%;
@@ -16,12 +16,12 @@
   border: 1px solid rgb(255 255 255 / 0.07);
   border-radius: 22px;
   background:
-    linear-gradient(180deg, rgb(24 28 38 / 0.82), rgb(11 14 21 / 0.94)),
-    linear-gradient(100deg, var(--accent-wash), transparent 55%);
+    linear-gradient(180deg, rgb(24 28 38 / 0.78), rgb(11 14 21 / 0.92)),
+    linear-gradient(100deg, var(--accent-wash), transparent 68%);
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.05) inset,
     0 20px 60px rgb(0 0 0 / 0.6),
-    0 0 56px -14px var(--accent-wash);
+    0 0 80px -12px var(--accent-wash);
   backdrop-filter: blur(22px) saturate(150%);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
   color: var(--text);
@@ -41,13 +41,13 @@
 
 .playbar__ambient::before {
   position: absolute;
-  top: -60px;
-  left: 6%;
-  width: 42%;
-  height: 130px;
-  background: radial-gradient(ellipse at center, var(--accent-wash), transparent 72%);
+  top: -78px;
+  left: 2%;
+  width: 58%;
+  height: 170px;
+  background: radial-gradient(ellipse at center, var(--accent-wash), transparent 70%);
   content: '';
-  filter: blur(16px);
+  filter: blur(20px);
 }
 
 .playbar__track {

@@ -13,6 +13,7 @@ import { PlayBar } from './ui/playbar/PlayBar.tsx';
 import { useCoverAccent } from './ui/playbar/useCoverAccent.ts';
 import { coverSourceUrl } from './wall/texture.ts';
 import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
+import type { CSSProperties } from 'react';
 import type { WallTrack } from './wall/layout.ts';
 import type { WallPick } from './wall/pick.ts';
 import { mountWall } from './wall/scene.ts';
@@ -194,7 +195,10 @@ export function App() {
   }, []);
 
   return (
-    <div className="app">
+    <div
+      className="app"
+      style={coverAccent === '' ? undefined : ({ '--cover-accent': coverAccent } as CSSProperties)}
+    >
       <div className="scene" aria-hidden="true" />
       {(wallFixture || visibleTracks.length > 0) && <FocusBar accent={coverAccent} />}
       {!wallFixture && visibleTracks.length > 0 && (

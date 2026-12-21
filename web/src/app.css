@@ -10,10 +10,10 @@
   --text: #eef1f7;
   --text-dim: #aab2c2;
   --text-faint: #6f788a;
-  --accent: #34d399;
-  --accent-bright: #6ee7b7;
-  --accent-deep: #0f9f74;
-  --accent-glow: rgb(52 211 153 / 0.35);
+  --accent: #7aa2e3;
+  --accent-bright: #a9c6f5;
+  --accent-deep: #4a6fa8;
+  --accent-glow: rgb(122 162 227 / 0.35);
   --violet: #818cf8;
   --radius-sm: 10px;
   --radius-md: 14px;
@@ -44,14 +44,16 @@ body {
 }
 
 .app {
+  --cover-accent: 148 163 184;
+
   position: relative;
   height: 100%;
   min-height: 100vh;
   isolation: isolate;
   background:
-    radial-gradient(ellipse 70% 55% at 50% 42%, rgb(52 211 153 / 0.07) 0%, transparent 68%),
-    radial-gradient(ellipse 45% 40% at 82% 78%, rgb(129 140 248 / 0.06) 0%, transparent 70%),
-    radial-gradient(ellipse 40% 35% at 12% 20%, rgb(56 189 248 / 0.05) 0%, transparent 70%),
+    radial-gradient(ellipse 92% 72% at 50% 44%, rgb(var(--cover-accent) / 0.26) 0%, rgb(var(--cover-accent) / 0.08) 38%, transparent 72%),
+    radial-gradient(ellipse 60% 50% at 78% 88%, rgb(var(--cover-accent) / 0.18) 0%, transparent 70%),
+    radial-gradient(ellipse 48% 42% at 14% 18%, rgb(var(--cover-accent) / 0.12) 0%, transparent 70%),
     linear-gradient(160deg, #0b1018 0%, var(--bg-base) 55%, #05070c 100%);
 }
 
@@ -69,8 +71,8 @@ body {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 50% 46%, rgb(52 211 153 / 0.12) 0%, rgb(52 211 153 / 0.04) 26%, transparent 55%),
-    radial-gradient(circle at 50% 46%, rgb(129 140 248 / 0.08) 0%, transparent 42%);
+    radial-gradient(circle at 50% 46%, rgb(var(--cover-accent) / 0.2) 0%, rgb(var(--cover-accent) / 0.07) 28%, transparent 58%),
+    radial-gradient(circle at 50% 46%, rgb(var(--cover-accent) / 0.12) 0%, transparent 44%);
   content: '';
   filter: blur(2px);
 }
@@ -82,8 +84,8 @@ body {
   left: -25%;
   height: 78%;
   background-image:
-    linear-gradient(rgb(52 211 153 / 0.11) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(52 211 153 / 0.11) 1px, transparent 1px);
+    linear-gradient(rgb(var(--cover-accent) / 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--cover-accent) / 0.12) 1px, transparent 1px);
   background-size: 72px 72px;
   content: '';
   mask-image: linear-gradient(to top, #000 0%, transparent 72%);
@@ -168,13 +170,13 @@ body {
   right: 18px;
   left: 18px;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgb(110 231 183 / 0.75), transparent);
-  box-shadow: 0 0 10px rgb(110 231 183 / 0.35);
+  background: linear-gradient(90deg, transparent, rgb(169 198 245 / 0.75), transparent);
+  box-shadow: 0 0 10px rgb(169 198 245 / 0.35);
   content: '';
 }
 
 .wall-guide:hover {
-  border-color: rgb(52 211 153 / 0.42);
+  border-color: rgb(122 162 227 / 0.42);
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.08) inset,
     0 18px 60px rgb(0 0 0 / 0.55),
@@ -259,8 +261,8 @@ body {
 }
 
 .status--connected {
-  border-color: rgb(52 211 153 / 0.24);
-  background: rgb(52 211 153 / 0.07);
+  border-color: rgb(122 162 227 / 0.24);
+  background: rgb(122 162 227 / 0.07);
   color: var(--accent);
 }
 
