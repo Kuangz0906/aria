@@ -10,6 +10,8 @@ import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
 import { FocusBar } from './ui/focusbar/FocusBar.tsx';
 import { PlayBar } from './ui/playbar/PlayBar.tsx';
+import { useCoverAccent } from './ui/playbar/useCoverAccent.ts';
+import { coverSourceUrl } from './wall/texture.ts';
 import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
 import type { WallTrack } from './wall/layout.ts';
 import type { WallPick } from './wall/pick.ts';
@@ -37,6 +39,7 @@ export function App() {
   const [accountPageOpen, setAccountPageOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [controller, setController] = useState<PlaybackController | null>(null);
+  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
   const accounts = useAccountsStore((state) => state.accounts);
   const accountsLoaded = useAccountsStore((state) => state.loaded);
@@ -77,6 +80,14 @@ export function App() {
     return wallTracks;
   }, [wallFixture, unbound, wallTracks]);
 
+  const playingCover =
+    playingTrackId === null
+      ? ''
+      : (visibleTracks.find((track) => track.id === playingTrackId)?.coverUrl ?? '');
+  const coverAccent = useCoverAccent(
+    playingCover === '' ? '' : coverSourceUrl(playingCover, 'small'),
+  );
+
   useEffect(() => {
     const onPlaybackState = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
@@ -87,6 +98,7 @@ export function App() {
         return;
       }
       clearNotice();
+      setPlayingTrackId(detail.trackId);
       if (detail.trackId === null) return;
       const probe = probeRef.current;
       if (probe === null) return;
@@ -184,9 +196,9 @@ export function App() {
   return (
     <div className="app">
       <div className="scene" aria-hidden="true" />
-      {(wallFixture || visibleTracks.length > 0) && <FocusBar />}
+      {(wallFixture || visibleTracks.length > 0) && <FocusBar accent={coverAccent} />}
       {!wallFixture && visibleTracks.length > 0 && (
-        <PlayBar controller={controller} tracks={visibleTracks} />
+        <PlayBar controller={controller} tracks={visibleTracks} accent={coverAccent} />
       )}
       <div
         className={`wall-notice${notice !== null ? ' wall-notice--visible' : ''}`}
