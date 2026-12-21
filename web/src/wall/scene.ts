@@ -53,12 +53,13 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   renderer.setSize(width, height);
   container.appendChild(renderer.domElement);
 
+  const layout = computeWallLayout(tracks);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x070910);
   const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
-  camera.lookAt(0, 0, -1);
+  camera.position.set(0, 0, -layout.radius + 3.2);
+  camera.lookAt(0, 0, -layout.radius);
 
-  const layout = computeWallLayout(tracks);
   const cards = createCards(layout);
   scene.add(cards.group);
 
