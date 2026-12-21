@@ -31,7 +31,7 @@ function injectStyle(): HTMLStyleElement {
     .wall-host::after {
       position: absolute;
       inset: 0;
-      background: radial-gradient(ellipse 72% 62% at 50% 48%, transparent 34%, rgb(7 9 16 / 0.34) 74%, rgb(7 9 16 / 0.72) 100%);
+      background: radial-gradient(ellipse 68% 58% at 50% 48%, transparent 26%, rgb(7 9 16 / 0.52) 72%, rgb(7 9 16 / 0.88) 100%);
       content: '';
       pointer-events: none;
     }
@@ -68,6 +68,7 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
   camera.position.set(0, 0, -layout.radius + 3.2);
   camera.lookAt(0, 0, -layout.radius);
+  camera.rotateX(-0.03);
 
   const cards = createCards(layout);
   scene.add(cards.group);
