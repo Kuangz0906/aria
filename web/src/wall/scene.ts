@@ -169,7 +169,7 @@ export function mountWall(
   const labels = createWallLabels(container);
 
   const MAX_CONCURRENT = 2;
-  const MAX_LOAD_HALF_COLUMNS = 20;
+  const MAX_LOAD_HALF_COLUMNS = Math.max(2, Math.round(100 / WALL_ROWS));
   const PUMP_ANGLE_STEP = (6 * Math.PI) / 180;
   const ATLAS_FLUSH_MS = 300;
 
