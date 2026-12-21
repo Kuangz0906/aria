@@ -40,7 +40,8 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [App shell](./app-shell.md) covers the topbar brand, connection status states, and the `?probe=1` overlay.
+- [App shell](./app-shell.md) covers the brand-free topbar, connection status states, and the `?probe=1` overlay.
+- [Account page](./account-page.md) covers the standalone account and instructions surface, the bind entry, Escape and focus behavior, and automatic close after login.
 - [Health endpoint](./health-endpoint.md) covers `GET /api/health` direct on 8787, through the Vite proxy, and its unavailable state.
 - [Dev boot](./dev-boot.md) covers one-command dev launch, readiness, the scripted boot proof, probe reports and probe overhead.
 - [Vault](./vault.md) covers the encrypted credential vault in `data/vault/`, accounts across restart, the env-gated dev fake login, the corrupt-vault 500 and plaintext-free startup logs.

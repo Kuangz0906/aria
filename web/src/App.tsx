@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { fetchHealth } from './api/health.ts';
 import { useAccountsStore } from './state/accounts.ts';
 import { AccountEntry } from './ui/account/AccountEntry.tsx';
+import { AccountPage } from './ui/account/AccountPage.tsx';
 import { BindModal } from './ui/account/BindModal.tsx';
 import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
 import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
@@ -21,6 +22,7 @@ const RETRY_MS = 500;
 
 export function App() {
   const [connection, setConnection] = useState<Connection>('connecting');
+  const [accountPageOpen, setAccountPageOpen] = useState(false);
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
 
   useEffect(() => {
@@ -71,15 +73,15 @@ export function App() {
     <div className="app">
       <div className="scene" aria-hidden="true" />
       <header className="topbar">
-        <h1 className="brand">MusicFlxRid</h1>
         <div className="topbar-actions">
           <PlaylistEntry />
-          <AccountEntry />
+          <AccountEntry onOpen={() => setAccountPageOpen(true)} />
           <span id="server-status" role="status" className={`status status--${connection}`}>
             {STATUS_TEXT[connection]}
           </span>
         </div>
       </header>
+      <AccountPage open={accountPageOpen} onClose={() => setAccountPageOpen(false)} />
       <BindModal />
       <PlaylistDrawer />
     </div>

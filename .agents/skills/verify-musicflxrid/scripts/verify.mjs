@@ -169,6 +169,7 @@ async function runQrShow() {
     );
 
     await page.locator('button.account-entry').click();
+    await page.locator('button.account-login-qq').click();
     const beforeData = await snapshotDir(dataDir);
     const qqButton = page.locator('button.bind-platform', { hasText: 'QQ 音乐' });
     await qqButton.waitFor({ state: 'visible', timeout: 5000 });
@@ -271,6 +272,7 @@ async function openDev({ probe = false } = {}) {
 
 async function loginWithFakeQr(page) {
   await page.locator('button.account-entry').click();
+  await page.locator('button.account-login-qq').click();
   const qqButton = page.locator('button.bind-platform', { hasText: 'QQ 音乐' });
   await qqButton.waitFor({ state: 'visible', timeout: 5000 });
   await qqButton.click();

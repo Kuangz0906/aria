@@ -4,7 +4,7 @@ The topbar account entry opens a bind modal where the user picks a platform, see
 
 ## Sub-features
 
-- `qr-entry` the topbar shows an `账号` button when no account is bound, and the platform icon, avatar, nickname and `会员` or `普通` badge once one is bound; clicking it opens the dialog labeled `绑定音乐账号`.
+- `qr-entry` the topbar shows an `账号` button when no account is bound, and the platform icon, avatar, nickname and `会员` or `普通` badge once one is bound; clicking it opens the `账号与登录` page, whose QQ button opens the dialog labeled `绑定音乐账号`.
 - `qr-platform-pick` the modal lists `QQ 音乐` (or `重新绑定` when a QQ account exists) and a disabled `网易云音乐` marked `暂缓`.
 - `qr-show` choosing QQ Music shows the QR image with `data-qr="visible"`, the countdown at `[data-countdown]`, the hint `请使用 QQ 音乐 App 扫码`, and the note `登录凭证仅保存在你的本机` within 2 seconds of the click.
 - `qr-six-states` waiting, scanned (overlay `已扫码，请在手机上确认`), success, expired (`二维码已过期` plus `刷新二维码`), failed (`role="alert"` message plus `重试`) and cancelled (modal closed with no account change).
@@ -15,7 +15,7 @@ The topbar account entry opens a bind modal where the user picks a platform, see
 
 ## How to get to it (user POV)
 
-- Open the app at `http://127.0.0.1:5173/`, wait for `#server-status` to read `本地服务已连接`, and click the `账号` button in the topbar.
+- Open the app at `http://127.0.0.1:5173/`, wait for `#server-status` to read `本地服务已连接`, click the `账号` button in the topbar, then click `绑定 QQ 音乐` on the account page.
 - Choose `QQ 音乐`, then scan the QR code with mobile QQ and confirm on the phone.
 - Leave the QR untouched until the countdown ends, or use a scripted route stub, to see the expired state and `刷新二维码`.
 - Drop the network before the poll completes to see the failure state and `重试`.
@@ -33,7 +33,7 @@ Preconditions:
 - **QR show latency.** Run `node .agents/skills/verify-musicflxrid/scripts/verify.mjs app --scenario qr-show`. Exit code `0`; one JSON line with `"ok": true`, `scenario: "qr-show"`, `qrShowMs <= 2000`, `limitMs: 2000`, `credentialNoteVisible: true`, `countdownVisible: true`, `neteaseDisabled: true`, `modalClosed: true`, `dataUnchangedAfterCancel: true`, `vaultBinAbsent: true`, `evidence: "artifacts/qr-show.png"`, `evidenceExists: true`. The screenshot shows the open modal with the QR image covered by a `二维码已脱敏` mask, the countdown and the credential note, so no live login code is stored in the repo. The temp `MFR_DATA_DIR` snapshot taken before clicking `QQ 音乐` equals the snapshot after closing the modal and contains no `vault.bin`, which proves the real server login route writes nothing on show and cancel. The screenshot is copied into `artifacts/` only when every check passes.
 - **Six states and auto-close with stubbed routes.** Run `node .agents/skills/verify-musicflxrid/scripts/qr-states.mjs`. Exit code `0`; one JSON line with `"ok": true`, `expiredShown: true`, `refreshRescan: true`, `scannedOverlayShown: true`, `successAutoClosed: true`, `topbarNickname: true`, `topbarPlatformIcon: true`, `topbarAccessibleName: true`, `focusInModal: true`, `networkFailedShown: true`, `retryShown: true`, `escapeClosed: true`, `focusRestored: true`, `countdownExpired: true`, `dataUnchanged: true`, `evidence: "artifacts/qr-states-success.png"`. The script intercepts `/api/login/qr` routes, so `dataUnchanged` only means its temp `MFR_DATA_DIR` (which holds just `vault/vault.key` created at boot) has the same file snapshot before and after; the real-server no-write proof is the `qr-show` run above. Repo `data/` is never written.
 - **Real scan end to end (operator).** Run `node .agents/skills/verify-musicflxrid/scripts/qr-real.mjs`. The terminal prints `请用手机 QQ 扫描二维码: <temp path>` and opens that PNG in the default viewer; scan it in mobile QQ and confirm on the phone. The script waits up to 180 seconds for the modal to close. Exit code `0`; one JSON line with `"ok": true`, `qrShowMs <= 2000`, `loginSuccessMs` (open to login success, recorded for G3), `nicknameShown: true`, `avatarShown: true`, `vipShown: true`, `modalClosed: true`, `accountPersisted: true`, `vaultBinary: true`, `repoDataUnchanged: true`, `evidence: "artifacts/qr-real-success.png"`. The script deletes its temp data directory on exit.
-- **Manual check.** Start `npm run dev`, click `账号`, pick `QQ 音乐`, scan with mobile QQ, confirm. The modal closes by itself and the topbar shows the avatar, nickname and membership badge; `GET /api/accounts` lists one `qq` account and `data/vault/vault.bin` starts with `MFRV`.
+- **Manual check.** Start `npm run dev`, click `账号`, click `绑定 QQ 音乐`, scan with mobile QQ, confirm. The modal closes by itself and the topbar shows the avatar, nickname and membership badge; `GET /api/accounts` lists one `qq` account and `data/vault/vault.bin` starts with `MFRV`.
 
 ## Gotchas
 

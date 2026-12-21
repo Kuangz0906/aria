@@ -100,7 +100,7 @@ body {
   z-index: 10;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   min-height: 56px;
   padding: 10px 20px;
   border: 1px solid var(--line);
@@ -111,28 +111,6 @@ body {
     0 12px 40px rgb(0 0 0 / 0.35);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 11px;
-  margin: 0;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: 0.045em;
-}
-
-/* Faceted gem — a tiny piece of the "3D room" in the brand mark. */
-.brand::before {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  background: linear-gradient(135deg, var(--accent-bright) 0%, var(--accent-deep) 55%, var(--violet) 130%);
-  box-shadow: 0 0 14px var(--accent-glow);
-  content: '';
-  transform: rotate(45deg);
 }
 
 .topbar-actions {
