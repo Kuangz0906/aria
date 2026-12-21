@@ -33,6 +33,8 @@ export interface WallLayout {
   angularStep: number;
   cardWidth: number;
   cardHeight: number;
+  gap: number;
+  rowGap: number;
   poses: WallPose[];
 }
 
@@ -40,8 +42,8 @@ const DEFAULTS = {
   rows: 5,
   cardWidth: 1,
   cardHeight: 1,
-  gap: 0.12,
-  rowGap: 0.12,
+  gap: 0.05,
+  rowGap: 0.05,
 };
 
 export function computeWallLayout(tracks: readonly WallTrack[], options: WallLayoutOptions = {}): WallLayout {
@@ -74,5 +76,5 @@ export function computeWallLayout(tracks: readonly WallTrack[], options: WallLay
     }
   }
 
-  return { rows, columns, radius, angularStep, cardWidth, cardHeight, poses };
+  return { rows, columns, radius, angularStep, cardWidth, cardHeight, gap, rowGap, poses };
 }
