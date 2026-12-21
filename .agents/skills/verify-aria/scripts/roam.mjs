@@ -103,6 +103,11 @@ async function run() {
       { timeout: 30_000, polling: 50 },
     );
 
+    await page.waitForFunction(
+      () => globalThis.window.__wallProbe.coverQueue === 0,
+      null,
+      { timeout: 30_000, polling: 50 },
+    );
     const shape = await page.evaluate(() => {
       const wall = globalThis.window.__wallProbe;
       return { rows: wall.rows, cardCount: wall.cardCount };

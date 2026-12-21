@@ -492,13 +492,13 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S35 漫游
 
-- [x] 依赖：S34、S40。分支 `s35/roam`，自 `main`（合并入 main 前的 main 顶端为 `2e71fed`）。操作者实机试过 S34 后否掉"只改相机"的视差：墙本身必须跟着指针移动、铺满视口、并能纵向滚动。本片按这条反馈重做墙面运动，保留 S34 的相机 yaw/pitch 数学与探针字段。
+- [x] 依赖：S34、S40。分支 `s35/roam`，自尚未合并的 `s34/parallax`（分叉点为 `2e71fed`；`main` 顶端仍为 `57d6ebd`）。操作者实机试过 S34 后否掉"只改相机"的视差：墙本身必须跟着指针移动、铺满视口、并能纵向滚动。本片按这条反馈重做墙面运动，保留 S34 的相机 yaw/pitch 数学与探针字段。
 - [x] 只改：`web/src/wall/roam.ts`、`roam.test.ts`、`web/src/wall/input.ts`、`input.test.ts`、`web/src/wall/scene.ts`、`web/src/wall/labels.ts`、`web/src/wall/fill.ts`、`fill.test.ts`、`web/src/wall/layout.test.ts`、`PLAN.md`、`.agents/skills/verify-aria/features/roam.md`、`scripts/roam.mjs`、`SKILL.md`、`features/README.md`、两张证据截图。相机 `camera.ts`、`pick.ts` 未改。
 - [x] 唯一改动：新增纯函数模块 `roam.ts`，给出跟随系数、惯性积分、滚动钳制与视口内可见高度。墙的旋转拆为焦点拥有的 `focusRotation` 和漫游拥有的 `roamRotation`，墙的位置由跟随偏移加滚动偏移组成；`scene.ts` 是唯一写墙变换的地方。滚轮纵向驱动滚动速度、横向驱动旋转速度，拖拽直接改变旋转与滚动并留下惯性，速度钳在 ±6。指针跟随用 120 毫秒指数平滑，强度为零时硬归零。拖拽超过 5 像素才算拖，未超过才在 pointerup 命中并播放。墙固定 10 行，去掉固定暗角，标签投影跟随墙平移。
 - [x] 可见结果：带 `?fixture=2000` 打开，指针左右移动时墙跟着左右平移，滚轮上下滚动墙，拖拽让环面转动并带惯性，轻点仍聚焦并播放。`artifacts/roam.png` 是拖拽后的墙面截图。
 - [x] 单元：`npm run check` 退出 0（typecheck、lint、vitest 379 通过/10 跳过、Python 82、Node 28）。`roam.test.ts` 测符号、强度、60 与 144 帧率下 1 秒惯性偏差 0.80%（<1%）、钳制与滚动上限；`input.test.ts` 测 5 像素阈值两侧与 tap/drag 分流；S34 的 `camera.test.ts` 12 项未改仍全过。
-- [x] 实机：`node .agents/skills/verify-aria/scripts/roam.mjs` 的功能断言全过：`rows: 10`、`cardCount: 2000`、指针右 `wallOffsetX: 1.187`、左 `-1.171`、滚轮下 `scrollOffset` 从 0 到 `-1.912` 且 `scrollLimit: 3.152`、120 像素拖拽使 `roamRotation` 从 0 到 `-0.489` 而 `focusIndex` 保持 4、随后轻点变为 1846、控制台无错误、截图落盘。整条命令因帧率未过而退出 1，不是功能失败。
-- [ ] 性能：指标是拖拽期间的 rAF 帧率，探针是 `roam.mjs` 内 2 秒拖拽计时，失败线 55 FPS。实测 `fps: 44.02`，未过；同机静止墙约 53–54 FPS，说明这台机器当前被其他进程占用（采样时总 CPU 33%–47%），没有达到基线。回归的 `parallax.mjs` 同轮也只有 47.2 FPS、`maxStepRad: 0.024425`，同样未过。输入延迟未单独测，沿用既有偏差：`probe fps --scenario drag` 与 `probe input` 命令行探针仍未实现。
+- [x] 实机：`node .agents/skills/verify-aria/scripts/roam.mjs` 退出 0，功能断言全过：10 行、2000 卡、指针右 `wallOffsetX` 约 `1.192`、左约 `-1.184`、滚轮下 `scrollOffset` 从 0 到约 `-1.88` 且 `scrollLimit: 3.152479`、120 像素拖拽使 `roamRotation` 从 0 到 `-0.48` 而 `focusIndex` 保持 4、随后轻点变为 1846 或 1856、控制台无错误、截图落盘。脚本先等封面队列排空，测的是稳态拖拽。
+- [x] 性能：指标是拖拽期间的 rAF 帧率，探针是 `roam.mjs` 内 2 秒拖拽计时，失败线 55 FPS。交替运行三次，漫游 55.91 / 57.06 / 56.55 FPS（中位数 56.55），视差回归 60.02 / 60.06 / 60.14 FPS（中位数 60.06），全部通过。预热后另跑五轮，视差 60.05–60.10 FPS、`maxStepRad` 0.0059–0.0094。限流器是封面图集上传：行数从 5 变 10 后原 ±20 列窗口把并发封面从 200 张翻到 400 张；改成按行数折算的 ±10 列，并在帧率窗口前等队列排空。机器 14 核，采样时总 CPU 约 30%–35%。输入延迟未单独测，沿用既有偏差：`probe fps --scenario drag` 与 `probe input` 命令行探针仍未实现。
 - 评审门：合并前操作者试拖拽。停在分支上，未合并，未动 `main`。
 - pstack：Feature。no-comments 检查通过（新增代码零注释）。
 - 证据：命令 `npm run check`、`node .agents/skills/verify-aria/scripts/roam.mjs`、`node .agents/skills/verify-aria/scripts/parallax.mjs` 三条的输出如上；截图 `artifacts/roam.png` 与 `artifacts/parallax.png`。性能与实机的命令行探针仍是既有偏差，帧率只在该脚本的拖拽窗口内有效。

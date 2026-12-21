@@ -20,6 +20,7 @@ Preconditions:
 
 - Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - The script starts its own dev with a temp `MFR_DATA_DIR`, needs no login or vault data, and stops only the tree it started.
+- The frame-rate window starts after `coverQueue` reaches zero and a 300 ms drain delay. Cover atlas uploads are excluded because the number measures steady-state pointer motion, not initial loading.
 
 - **Sweep, off-level, settle and frame rate.** Run `node .agents/skills/verify-aria/scripts/parallax.mjs`. Exit code `0`; one JSON line with `ok: true` and fields for yaw at both pointer edges, pitch at the top edge, yaw and pitch at the off level, the largest single-frame yaw step, the residual motion after settling, the frame rate against 55, and `artifacts/parallax.png`. The script stabilises at the left edge, sweeps to the right over 1200 ms through `probe.setPointer`, reads the probe angles, forces the off level and checks both angles are exactly zero, then checks that motion after 500 ms is below 0.0005 rad.
 - **Unit proof.** Run `npm run test:unit`. `camera.test.ts` proves the four intensity levels, the right-turn sign, and equal settling time at 30, 60 and 144 fps within 10%. `input.test.ts` proves normalisation and clamping. `settings.test.ts` proves level validation and store writes.

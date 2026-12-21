@@ -23,6 +23,7 @@ Preconditions:
 
 - Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - The script starts its own dev with a temp `MFR_DATA_DIR`, needs no login or vault data, and stops only the tree it started.
+- The frame-rate window starts after `coverQueue` reaches zero. Cover atlas uploads are excluded because the number measures steady-state dragging, not initial loading.
 
 - **Roam proof.** Run `node .agents/skills/verify-aria/scripts/roam.mjs`. Exit code `0`; one JSON line with `ok: true` and measured fields for `rows`, `cardCount`, `offsetRight`, `offsetLeft`, `scrollBefore`, `scrollAfter`, `scrollLimit`, `rotationBefore`, `rotationAfter`, `focusBeforeDrag`, `focusAfterDrag`, `focusAfterTap`, `fps`, `fpsLimit`, `consoleErrors` and `artifacts/roam.png`. The script drives the real pointer: `probe.setPointer` proves the follow sign, a real wheel event proves bounded scroll, a 120 px real drag proves rotation without focus change, a real click proves tap focus, and an in-page rAF counter measures frame rate over two seconds of dragging.
 - **Unit proof.** Run `npm run test:unit`. `roam.test.ts` proves signs, intensity scaling, frame-rate-independent inertia within 1%, clamping and the scroll limit. `input.test.ts` proves the five-pixel threshold on both axes and tap-versus-drag dispatch.

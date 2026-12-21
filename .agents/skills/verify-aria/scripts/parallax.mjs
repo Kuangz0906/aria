@@ -89,6 +89,12 @@ async function run() {
       { timeout: 30_000, polling: 50 },
     );
 
+    await page.waitForFunction(
+      () => globalThis.window.__wallProbe.coverQueue === 0,
+      null,
+      { timeout: 30_000, polling: 50 },
+    );
+    await page.waitForTimeout(300);
     const sweep = await page.evaluate(async (settleMs) => {
       const wall = globalThis.window.__wallProbe;
       wall.setPointer({ x: -1, y: 0 });
