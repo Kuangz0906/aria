@@ -9,13 +9,14 @@ import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
 import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
 import { FocusBar } from './ui/focusbar/FocusBar.tsx';
+import { PlayBar } from './ui/playbar/PlayBar.tsx';
 import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
 import type { WallTrack } from './wall/layout.ts';
 import type { WallPick } from './wall/pick.ts';
 import { mountWall } from './wall/scene.ts';
 import type { MountWallOptions, WallProbe } from './wall/scene.ts';
-import { PLAYBACK_STATE_EVENT, createPlaybackController, isPlaybackState } from './playback/audio.ts';
-import type { PlaybackController } from './playback/audio.ts';
+import { PLAYBACK_STATE_EVENT, createPlaybackController, isPlaybackState } from './playback/controller.ts';
+import type { PlaybackController } from './playback/controller.ts';
 
 type Connection = 'connecting' | 'connected' | 'disconnected';
 
@@ -35,6 +36,7 @@ export function App() {
   const [connection, setConnection] = useState<Connection>('connecting');
   const [accountPageOpen, setAccountPageOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [controller, setController] = useState<PlaybackController | null>(null);
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
   const accounts = useAccountsStore((state) => state.accounts);
   const accountsLoaded = useAccountsStore((state) => state.loaded);
@@ -69,6 +71,12 @@ export function App() {
     [],
   );
 
+  const unbound = accountsLoaded && accounts.length === 0;
+  const visibleTracks = useMemo<readonly WallTrack[]>(() => {
+    if (wallFixture || unbound || wallTracks.length === 0) return EMPTY_TRACKS;
+    return wallTracks;
+  }, [wallFixture, unbound, wallTracks]);
+
   useEffect(() => {
     const onPlaybackState = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
@@ -79,16 +87,16 @@ export function App() {
         return;
       }
       clearNotice();
+      if (detail.trackId === null) return;
+      const probe = probeRef.current;
+      if (probe === null) return;
+      const index = visibleTracks.findIndex((track) => track.id === detail.trackId);
+      if (index < 0 || probe.focusIndex === index) return;
+      probe.setFocus(index);
     };
     window.addEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);
     return () => window.removeEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);
-  }, [clearNotice, showNotice]);
-
-  const unbound = accountsLoaded && accounts.length === 0;
-  const visibleTracks = useMemo<readonly WallTrack[]>(() => {
-    if (wallFixture || unbound || wallTracks.length === 0) return EMPTY_TRACKS;
-    return wallTracks;
-  }, [wallFixture, unbound, wallTracks]);
+  }, [clearNotice, showNotice, visibleTracks]);
 
   useEffect(() => {
     void loadAccounts();
@@ -123,14 +131,22 @@ export function App() {
     const probe = mountWall(host, initialTracks, options);
     probeRef.current = probe;
     appliedTracksRef.current = initialTracks;
+    if (controller !== null) setController(controller);
     return () => {
       probe.dispose();
-      if (controller !== null) controller.dispose();
+      if (controller !== null) {
+        controller.dispose();
+        setController((previous) => (previous === controller ? null : previous));
+      }
       if (probeRef.current === probe) probeRef.current = null;
       appliedTracksRef.current = null;
       host.remove();
     };
   }, [wallFixture, showNotice]);
+
+  useEffect(() => {
+    controller?.setScope(visibleTracks);
+  }, [controller, visibleTracks]);
 
   useEffect(() => {
     if (wallFixture) return;
@@ -169,6 +185,9 @@ export function App() {
     <div className="app">
       <div className="scene" aria-hidden="true" />
       {(wallFixture || visibleTracks.length > 0) && <FocusBar />}
+      {!wallFixture && visibleTracks.length > 0 && (
+        <PlayBar controller={controller} tracks={visibleTracks} />
+      )}
       <div
         className={`wall-notice${notice !== null ? ' wall-notice--visible' : ''}`}
         role="status"

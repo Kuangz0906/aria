@@ -4,3 +4,5 @@
 
 - [本地服务 HTTP 接口](http-api.md)：`127.0.0.1:8787` 上 `/api/*` 的请求、响应与错误约定。
 - [S33 真实曲库上墙、补位与空状态](wall-live-data.md)：`/api/library` 到 3D 墙面的数据映射、补位计算、空状态与探针句柄。
+- [S40 取流与点播](stream-play.md)：`POST /api/tracks/:id/stream` 的应答与错误、地址缓存、前端取流与播放控制器。
+- [S41 播放条与队列](playbar-queue.md)：队列模型、播放控制器状态、底部播放条 DOM/交互与焦点联动。
