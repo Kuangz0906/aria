@@ -1,0 +1,51 @@
+.focusbar {
+  position: fixed;
+  left: 50%;
+  bottom: 56px;
+  z-index: 20;
+  width: min(360px, 72vw);
+  padding: 10px 16px 12px;
+  transform: translateX(-50%);
+  background: var(--bg-glass-strong);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  text-align: center;
+  pointer-events: none;
+}
+
+.focusbar__accent {
+  position: absolute;
+  top: -1px;
+  right: 12px;
+  left: 12px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(110 231 183 / 0.75), transparent);
+  box-shadow: 0 0 10px rgb(110 231 183 / 0.35);
+}
+
+.focusbar__title {
+  overflow: hidden;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focusbar__progress {
+  position: relative;
+  height: 3px;
+  margin-top: 9px;
+  overflow: hidden;
+  background: rgb(226 232 240 / 0.16);
+  border-radius: 3px;
+}
+
+.focusbar__progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent-bright);
+  border-radius: inherit;
+}

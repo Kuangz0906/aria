@@ -52,6 +52,7 @@ Recipes:
 - Wall layout build, frame rate and 360 degrees: `node .agents/skills/verify-musicflxrid/scripts/wall-layout.mjs`
 - Standalone account page: `node .agents/skills/verify-musicflxrid/scripts/account-page.mjs`
 - Cover loading, three states, frame rate, input latency and route guard: `node .agents/skills/verify-musicflxrid/scripts/cover-loading.mjs`
+- Focus card, outline, dimming and info strip: `node .agents/skills/verify-musicflxrid/scripts/focus-card.mjs`
 - Shared helper: `tests/e2e/lib/run-dev.mjs` exports `startDev()`, `waitForHttp(url, { deadline, child })`, `killTree(child)`, `WEB_URL`, `HEALTH_URL`.
 - Manual drive: run `npm run dev` in one terminal, `doctor.mjs` in another, then a Playwright script that launches Chrome or Edge, opens `http://127.0.0.1:5173/`, and waits for `#server-status` to read `本地服务已连接`.
 

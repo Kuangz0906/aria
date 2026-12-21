@@ -454,15 +454,16 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S32 焦点卡与明暗衰减 ★
 
-- [ ] 依赖：S30。分支 `s32/focus-card`，自 `main`。
-- [ ] 只改：`web/src/wall/focus.ts`、`web/src/wall/material.ts`、`web/src/ui/focusbar/**`
-- [ ] 唯一改动：焦点卡放大 1.8 倍，向观察者前移，带高亮描边。下方显示"歌名 - 歌手"和进度条。普通卡的亮度随它与焦点的距离从 100% 衰减到 40%。
-- [ ] 可见结果：调试键切换焦点索引，能看到放大的卡和两侧渐暗。
-- [ ] 单元：亮度衰减函数。
-- [ ] 实机：截图对照参考图里"居中放大的卡片"。
-- [ ] 性能：指标是帧率。探针是 `probe fps --scenario sweep`。基线是 S31。失败线是低于 55 FPS。
+- [x] 依赖：S30。分支 `s32/focus-card`，自 `main`。
+- [x] 只改：`web/src/wall/focus.ts`、`web/src/wall/material.ts`、`web/src/ui/focusbar/**`
+- [x] 唯一改动：焦点卡放大 1.8 倍，向观察者前移，带高亮描边。下方显示"歌名 - 歌手"和进度条。普通卡的亮度随它与焦点的距离从 100% 衰减到 40%。
+- [x] 可见结果：调试键切换焦点索引，能看到放大的卡和两侧渐暗。
+- [x] 单元：亮度衰减函数。
+- [x] 实机：截图对照参考图里"居中放大的卡片"。
+- [x] 性能：指标是帧率。探针是 `probe fps --scenario sweep`。基线是 S31。失败线是低于 55 FPS。
+- 证据（2026-12-21）：分支 `s32/focus-card`，architect 定形状（焦点卡仍是实例中的一张、亮度用 shader uniform、描边用独立 mesh）后交一个 worker 串行完成，主代理 review 并修缺陷。越界文件（不在原"只改"清单）：`web/src/wall/cards.ts`（矩阵缩放/前移、亮度注入、焦点描边）、`web/src/wall/scene.ts`（焦点索引、方向键与滑块联动、探针字段、事件）、`web/src/App.tsx`（fixture 视图挂 FocusBar）、项目验证 skill（`focus-card.mjs`、`features/focus-card.md`、`features/README.md`、`SKILL.md`、截图）。单元：`npm run check` 退出 0（vitest 246 通过 / 10 跳过，Python 82，Node 28），新增 `focus.test.ts` 8 例。实机：`focus-card.mjs` 在真实 Chrome 打开 `?fixture=2000&probe=1`，读到焦点卡 `山海之间 - 第七日`、信息条文本一致、WebGL 描边可见、进度条 `role=progressbar` 且 `aria-label=播放进度`、中心与侧边亮度 59.5 / 40.9、方向键与滑块切焦点均生效、转到 45° 后焦点角误差小于 0.02 rad，控制台无错误，截图 `artifacts/focus-card.png` 可见居中放大卡、描边与两侧渐暗。性能：焦点卡 108.3 FPS（失败线 55），S31 基线加载期 72–97、稳态 144。三框回归：`wall-layout.mjs` buildMs 106.8、fps 115.2、四角度 coverage 均 1；`cover-loading.mjs` 加载期 59.2 FPS、稳态 144.0、`coverLoaded` 888 / `coverFailed` 56 / `placeholderCount` 1112、输入 p50 与 p95 均 0ms。评审发现并修复三处：滑块旋转原先只改 `uFocusAngle`，亮度跟着视野走而放大卡、描边、信息条留在旧焦点，改为滑块旋转时把最近卡设为焦点且墙不回弹，`uFocusAngle` 始终由焦点卡决定并删掉多余的 `setFocusAngle` API；脚本原先查的 `.focus-outline` 只是信息条上的装饰线，不是墙上描边，改名为 `.focusbar__accent`，脚本改读探针 `focusOutlined`（来自 WebGL mesh 的 visible）；修联动时初始焦点一度落到最下排，使亮度采样中心与侧边几乎相等，加 `|y|` 并列裁决恢复中间行。另删去解释性注释。偏差：S05 渲染基线仍缺，帧率以 S31 自身数字为基线；`probe fps --scenario sweep` 命令行探针未实现，用 `window.__wallProbe` 与页面自带 `?probe=1` 取数；信息条进度条是静态装饰，S40 才接播放引擎；本轮未跑 interrogate（额度原因沿用此前状态），停在合并前评审门等操作者过目。
 - 评审门：合并前操作者过目。
-- pstack：Feature。
+- pstack：Feature、architect。
 
 #### S33 真实曲库上墙、补位与空状态 ★
 

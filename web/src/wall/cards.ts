@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import type { WallLayout, WallPose } from './layout.ts';
 import type { CoverAtlas } from './texture.ts';
+import { FOCUS_ADVANCE, FOCUS_SCALE } from './focus.ts';
+import {
+  BRIGHTNESS_GLSL,
+  BRIGHTNESS_UNIFORM_DECL,
+  createAngleAttribute,
+  createBrightnessUniforms,
+  createFocusOutline,
+  injectCardBrightness,
+} from './material.ts';
 
 const CARD_DEPTH = 0.06;
 const COVER_DEPTH = CARD_DEPTH / 2 + 0.007;
@@ -40,14 +49,14 @@ function noteTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function instanceMatrix(pose: WallPose, distance: number, heightOffset = 0): THREE.Matrix4 {
+function instanceMatrix(pose: WallPose, distance: number, heightOffset = 0, scale = 1): THREE.Matrix4 {
   const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, pose.rotationY, 0));
   const position = new THREE.Vector3(
     pose.x - Math.sin(pose.angle) * distance,
     pose.y + heightOffset,
     pose.z + Math.cos(pose.angle) * distance,
   );
-  return new THREE.Matrix4().compose(position, quaternion, new THREE.Vector3(1, 1, 1));
+  return new THREE.Matrix4().compose(position, quaternion, new THREE.Vector3(scale, scale, scale));
 }
 
 export interface RippleUniforms {
@@ -65,6 +74,8 @@ export interface WallCards {
     opacity: Float32Array;
     commit: () => void;
   };
+  setFocus: (index: number | null) => void;
+  outlineVisible: () => boolean;
   dispose: () => void;
 }
 
@@ -73,7 +84,9 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     center: new THREE.Vector3(1e6, 1e6, 1e6),
     time: { value: 100 },
   };
+  const brightness = createBrightnessUniforms({ fadeDistance: layout.angularStep * 6 });
   const geometry = new THREE.BoxGeometry(layout.cardWidth, layout.cardHeight, CARD_DEPTH);
+  geometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
   const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRippleCenter = { value: ripple.center };
@@ -88,21 +101,28 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
          float rippleWave = sin(rippleDistance * 6.0 - uRippleTime * 10.0) * exp(-rippleDistance * 0.6) * exp(-uRippleTime * 1.4);
          transformed += vec3(0.0, 0.0, rippleWave * 0.12);`,
       );
+    injectCardBrightness(shader, brightness);
   };
   const cards = new THREE.InstancedMesh(geometry, material, layout.poses.length);
 
   const coverGeometry = new THREE.PlaneGeometry(layout.cardWidth, layout.cardHeight);
+  coverGeometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
   const coverMaterial = new THREE.ShaderMaterial({
-    uniforms: { map: { value: coverAtlas.texture } },
+    uniforms: { map: { value: coverAtlas.texture }, ...brightness },
     vertexShader: `
       attribute vec2 uvOffset;
       attribute vec2 uvScale;
       attribute float instanceOpacity;
+      attribute float aAngle;
+      ${BRIGHTNESS_UNIFORM_DECL}
       varying vec2 vUv;
       varying float vOpacity;
+      varying float vBrightness;
+      ${BRIGHTNESS_GLSL}
       void main() {
         vUv = uvOffset + uv * uvScale;
         vOpacity = instanceOpacity;
+        vBrightness = focusBrightness(aAngle, uFocusAngle, uFadeDistance, uMinBrightness);
         gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
       }
     `,
@@ -110,11 +130,12 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       uniform sampler2D map;
       varying vec2 vUv;
       varying float vOpacity;
+      varying float vBrightness;
       void main() {
         vec4 texel = texture2D(map, vUv);
         float alpha = texel.a * vOpacity;
         if (alpha < 0.02) discard;
-        gl_FragColor = vec4(texel.rgb, alpha);
+        gl_FragColor = vec4(texel.rgb * vBrightness, alpha);
       }
     `,
     transparent: true,
@@ -152,10 +173,36 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   if (cards.instanceColor !== null) cards.instanceColor.needsUpdate = true;
   if (notes.instanceColor !== null) notes.instanceColor.needsUpdate = true;
 
+  const outline = createFocusOutline(layout.cardWidth, layout.cardHeight);
   const group = new THREE.Group();
   group.add(cards);
   group.add(covers);
   group.add(notes);
+  group.add(outline.mesh);
+
+  let focusIndex: number | null = null;
+  function setMatrixAt(index: number, scale: number, distance: number): void {
+    const pose = layout.poses[index];
+    cards.setMatrixAt(index, instanceMatrix(pose, distance, 0, scale));
+    covers.setMatrixAt(index, instanceMatrix(pose, distance + COVER_DEPTH * scale, 0, scale));
+    notes.setMatrixAt(index, instanceMatrix(pose, distance + (CARD_DEPTH / 2 + 0.01) * scale, 0, scale));
+  }
+  function setFocus(index: number | null): void {
+    if (focusIndex !== null && focusIndex !== index) setMatrixAt(focusIndex, 1, 0);
+    focusIndex = index;
+    if (index === null) {
+      outline.setVisible(false);
+    } else {
+      const pose = layout.poses[index];
+      setMatrixAt(index, FOCUS_SCALE, FOCUS_ADVANCE);
+      outline.setFocusPose(pose, FOCUS_SCALE);
+      outline.setVisible(true);
+      brightness.uFocusAngle.value = pose.angle;
+    }
+    cards.instanceMatrix.needsUpdate = true;
+    covers.instanceMatrix.needsUpdate = true;
+    notes.instanceMatrix.needsUpdate = true;
+  }
   return {
     group,
     mesh: cards,
@@ -170,6 +217,8 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
         coverOpacityAttribute.needsUpdate = true;
       },
     },
+    setFocus,
+    outlineVisible: () => outline.mesh.visible,
     dispose() {
       geometry.dispose();
       material.dispose();
@@ -178,6 +227,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       noteGeometry.dispose();
       noteMaterial.dispose();
       texture.dispose();
+      outline.dispose();
     },
   };
 }

@@ -1,9 +1,18 @@
 import * as THREE from 'three';
 import { createCards } from './cards.ts';
+import { focusAngleOf } from './focus.ts';
 import { computeWallLayout } from './layout.ts';
 import type { WallTrack } from './layout.ts';
 import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.ts';
 import { coverSourceUrl, createCoverAtlas } from './texture.ts';
+
+export const FOCUS_CHANGE_EVENT = 'wall:focuschange';
+
+export interface FocusInfo {
+  index: number;
+  title: string;
+  artist: string;
+}
 
 export interface WallProbe {
   buildMs: number;
@@ -14,6 +23,12 @@ export interface WallProbe {
   coverFailed: number;
   placeholderCount: number;
   coverQueue: number;
+  focusIndex: number;
+  setFocus: (index: number) => void;
+  focusTitle: string;
+  focusArtist: string;
+  focusAngle: number;
+  focusOutlined: boolean;
   setAngle: (degrees: number) => void;
   dispose: () => void;
 }
@@ -215,11 +230,21 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     coverFailed: 0,
     placeholderCount: layout.poses.length,
     coverQueue: 0,
+    focusIndex: 0,
+    setFocus(index: number): void {
+      setFocusAt(index);
+    },
+    focusTitle: '',
+    focusArtist: '',
+    focusAngle: 0,
+    focusOutlined: false,
     setAngle(degrees: number) {
-      cards.group.rotation.y = (degrees * Math.PI) / 180;
+      const radians = (degrees * Math.PI) / 180;
+      cards.group.rotation.y = radians;
       probe.angle = degrees;
       slider.value = String(degrees);
       pumpIfAngleChanged();
+      setFocusAt(nearestFocusIndex(radians), false);
     },
     dispose() {
       if (disposed) return;
@@ -236,6 +261,7 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
       slider.removeEventListener('input', onSlider);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
       slider.remove();
       atlas.dispose();
       cards.dispose();
@@ -244,6 +270,60 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
       style.remove();
       if (window.__wallProbe === probe) delete window.__wallProbe;
     },
+  };
+
+  let maxFocusIndex = 0;
+  for (const pose of layout.poses) {
+    if (!pose.fill && pose.track !== null) maxFocusIndex = pose.index;
+  }
+  function nearestFocusIndex(angle: number): number {
+    let nearest = 0;
+    let best = Number.POSITIVE_INFINITY;
+    for (const pose of layout.poses) {
+      if (pose.fill || pose.track === null) continue;
+      const distance = Math.abs(wrapAngle(pose.angle - angle));
+      const score = distance * 1000 + Math.abs(pose.y);
+      if (score < best) {
+        best = score;
+        nearest = pose.index;
+      }
+    }
+    return nearest;
+  }
+  let focusIndex = nearestFocusIndex(0);
+
+  function applyRotationToUi(radians: number): void {
+    const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
+    probe.angle = degrees;
+    slider.value = String(degrees);
+    pumpIfAngleChanged();
+  }
+
+  function setFocusAt(index: number, turn = true): void {
+    const next = Math.max(0, Math.min(maxFocusIndex, index));
+    focusIndex = next;
+    const pose = layout.poses[next];
+    cards.setFocus(next);
+    if (turn) {
+      cards.group.rotation.y = focusAngleOf(pose);
+      applyRotationToUi(cards.group.rotation.y);
+    }
+    probe.focusIndex = next;
+    probe.focusTitle = pose.track?.title ?? '';
+    probe.focusArtist = pose.track?.artist ?? '';
+    probe.focusAngle = pose.angle;
+    probe.focusOutlined = cards.outlineVisible();
+    window.dispatchEvent(
+      new CustomEvent<FocusInfo>(FOCUS_CHANGE_EVENT, {
+        detail: { index: next, title: probe.focusTitle, artist: probe.focusArtist },
+      }),
+    );
+  }
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    setFocusAt(focusIndex + (event.key === 'ArrowRight' ? 1 : -1));
   };
 
   const onPointerDown = (event: PointerEvent): void => {
@@ -266,6 +346,8 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   slider.addEventListener('input', onSlider);
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('resize', onResize);
+  window.addEventListener('keydown', onKeyDown);
+  setFocusAt(focusIndex);
   const frame = (): void => {
     if (disposed) return;
     const now = performance.now();
