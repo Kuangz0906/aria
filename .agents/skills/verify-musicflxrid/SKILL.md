@@ -29,7 +29,7 @@ The harness is Node 22 plus Playwright from `devDependencies`, driving installed
 - `#probe-output`: JSON readout on pages opened with `?probe=1`; the same data is at `window.__probe.report()`.
 - `GET /api/health`: direct on 8787 or through the Vite proxy on 5173.
 - `button.account-entry`: topbar account entry (accessible name `账号` or `账号：<nickname>，<会员|普通>`); `.bind-modal` (role `dialog`, label `绑定音乐账号`), `button.bind-platform`, `img[data-qr="visible"]`, `[data-countdown]`, `button[aria-label="关闭"]`.
-- `.playlist-drawer` (role `dialog`, label `歌单导入`), `button[aria-label="关闭歌单面板"]`, `[data-playlist-section="created"|"collected"]`, `input[type="checkbox"][data-playlist-id]`, `button.confirm-import`, `[role="progressbar"]`, `[data-total]`, `[role="alert"]`.
+- `.playlist-drawer` (role `dialog`, label `歌单导入`), `button.playlist-entry` (label `歌单导入`, topbar reopen entry), `button[aria-label="关闭歌单面板"]`, `[data-playlist-section="created"|"collected"]`, `input[type="checkbox"][data-playlist-id]`, `button.confirm-import`, `[role="progressbar"]`, `[data-total]`, `[role="alert"]`.
 
 Recipes:
 

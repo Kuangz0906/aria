@@ -4,6 +4,7 @@ import { useAccountsStore } from './state/accounts.ts';
 import { AccountEntry } from './ui/account/AccountEntry.tsx';
 import { BindModal } from './ui/account/BindModal.tsx';
 import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
+import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
 
 type Connection = 'connecting' | 'connected' | 'disconnected';
@@ -56,6 +57,7 @@ export function App() {
       <header className="topbar">
         <h1 className="brand">MusicFlxRid</h1>
         <div className="topbar-actions">
+          <PlaylistEntry />
           <AccountEntry />
           <span id="server-status" role="status" className={`status status--${connection}`}>
             {STATUS_TEXT[connection]}

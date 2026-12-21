@@ -299,6 +299,8 @@ async function runPlaylist() {
     totalText: null,
     libraryFileTracks: null,
     drawerClosed: false,
+    reopenedRows: 0,
+    reopenedTotal: null,
     evidence: 'artifacts/playlist-import.png',
     evidenceExists: false,
   };
@@ -344,7 +346,17 @@ async function runPlaylist() {
     await page.locator('.playlist-drawer').waitFor({ state: 'detached', timeout: 5000 });
     result.drawerClosed = true;
 
+    const entry = page.locator('button.playlist-entry');
+    await entry.waitFor({ state: 'visible', timeout: 5000 });
+    await entry.click();
+    await page.locator('.playlist-drawer').waitFor({ state: 'visible', timeout: 5000 });
+    await checkboxes.first().waitFor({ state: 'visible', timeout: 10_000 });
+    result.reopenedRows = await checkboxes.count();
+    result.reopenedTotal = (await page.locator('[data-total]').textContent())?.trim() ?? null;
+
     result.ok =
+      result.reopenedRows === 2 &&
+      result.reopenedTotal === '曲库共 3 首' &&
       result.createdRows === 2 &&
       result.collectedEmpty === true &&
       result.defaultChecked === 0 &&
