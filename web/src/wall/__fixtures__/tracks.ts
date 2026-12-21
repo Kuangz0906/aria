@@ -17,4 +17,5 @@ export const FIXTURE_2000: readonly WallTrack[] = Array.from({ length: 2000 }, (
   artist: ARTISTS[index % ARTISTS.length],
   platform: index % 9 === 0 ? 'netease' : 'qq',
   coverUrl: coverUrl(index),
+  playable: true,
 }));

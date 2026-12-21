@@ -46,7 +46,13 @@ describe('toWallTrack', () => {
       artist: '林间风 / 南岸',
       platform: 'netease',
       coverUrl: '',
+      playable: true,
     });
+  });
+
+  it('keeps the playable flag from the library track', () => {
+    expect(toWallTrack(makeLibraryTrack({ playable: false })).playable).toBe(false);
+    expect(toWallTrack(makeLibraryTrack({ playable: true })).playable).toBe(true);
   });
 
   it('falls back to unknown labels for blank names and empty artists', () => {
@@ -79,6 +85,8 @@ describe('parseWallLibrary', () => {
     expect(parseWallLibrary({ tracks: 'nope' })).toBeNull();
 
     const valid = makeLibraryTrack();
+    const withoutPlayable: Record<string, unknown> = { ...valid };
+    delete withoutPlayable.playable;
     const parsed = parseWallLibrary({
       tracks: [
         valid,
@@ -89,10 +97,16 @@ describe('parseWallLibrary', () => {
         { ...valid, artists: ['第七日', 3] },
         { ...valid, provider: 'fake' },
         { ...valid, coverUrl: null },
+        { ...valid, playable: 'yes' },
+        withoutPlayable,
+        { ...valid, id: 'qq:track:2', playable: false },
       ],
     });
-    expect(parsed).toHaveLength(1);
+    expect(parsed).toHaveLength(2);
     expect(parsed?.[0]?.title).toBe('山海之间');
+    expect(parsed?.[0]?.playable).toBe(true);
+    expect(parsed?.[1]?.id).toBe('qq:track:2');
+    expect(parsed?.[1]?.playable).toBe(false);
   });
 });
 
@@ -122,6 +136,7 @@ describe('fetchWallLibrary', () => {
           artist: '第七日',
           platform: 'qq',
           coverUrl: 'https://example.com/cover.jpg',
+          playable: true,
         },
         {
           id: 'netease:2',
@@ -129,6 +144,7 @@ describe('fetchWallLibrary', () => {
           artist: '第七日',
           platform: 'netease',
           coverUrl: 'https://example.com/cover.jpg',
+          playable: true,
         },
       ],
     });

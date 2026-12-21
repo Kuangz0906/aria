@@ -15,6 +15,7 @@ interface WallTrackFields {
   artists: string[];
   provider: Provider;
   coverUrl: string;
+  playable: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -37,6 +38,7 @@ function mapTrackFields(track: WallTrackFields): WallTrack {
     artist: artist.length > 0 ? artist : UNKNOWN_ARTIST,
     platform: track.provider,
     coverUrl: track.coverUrl,
+    playable: track.playable,
   };
 }
 
@@ -50,12 +52,13 @@ export function toWallTracks(tracks: readonly LibraryTrack[]): WallTrack[] {
 
 function parseTrack(value: unknown): WallTrack | null {
   if (!isRecord(value)) return null;
-  const { id, name, artists, provider, coverUrl } = value;
+  const { id, name, artists, provider, coverUrl, playable } = value;
   if (typeof id !== 'string' || typeof name !== 'string') return null;
   if (!Array.isArray(artists) || !artists.every((artist) => typeof artist === 'string')) return null;
   if (!isProvider(provider)) return null;
   if (typeof coverUrl !== 'string') return null;
-  return mapTrackFields({ id, name, artists, provider, coverUrl });
+  if (typeof playable !== 'boolean') return null;
+  return mapTrackFields({ id, name, artists, provider, coverUrl, playable });
 }
 
 export function parseWallLibrary(body: unknown): WallTrack[] | null {

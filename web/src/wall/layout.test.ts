@@ -9,6 +9,7 @@ function tracks(count: number): WallTrack[] {
     artist: `artist-${index % 7}`,
     platform: 'qq' as const,
     coverUrl: `https://example.com/${index}.jpg`,
+    playable: true,
   }));
 }
 
