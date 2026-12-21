@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { Playlist } from '../../../../shared/src/domain.ts';
 import { classifyPlaylist, importProgressPercent, useLibraryStore } from '../../state/library.ts';
 import type { PlaylistCategory } from '../../state/library.ts';
@@ -21,6 +21,10 @@ function PlaylistRow({ playlist }: { playlist: Playlist }) {
   const selected = useLibraryStore((state) => state.selectedIds.includes(playlist.id));
   const importing = useLibraryStore((state) => state.importing);
   const togglePlaylist = useLibraryStore((state) => state.togglePlaylist);
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  useEffect(() => setCoverFailed(false), [playlist.coverUrl]);
+  const showCover = playlist.coverUrl !== '' && !coverFailed;
 
   return (
     <label className={selected ? 'playlist-row playlist-row--selected' : 'playlist-row'}>
@@ -32,8 +36,14 @@ function PlaylistRow({ playlist }: { playlist: Playlist }) {
         disabled={importing}
         onChange={() => togglePlaylist(playlist.id)}
       />
-      {playlist.coverUrl !== '' ? (
-        <img className="playlist-row__cover" src={playlist.coverUrl} alt="" loading="lazy" />
+      {showCover ? (
+        <img
+          className="playlist-row__cover"
+          src={playlist.coverUrl}
+          alt=""
+          loading="lazy"
+          onError={() => setCoverFailed(true)}
+        />
       ) : (
         <span className="playlist-row__cover playlist-row__cover--empty" aria-hidden="true">
           ♪

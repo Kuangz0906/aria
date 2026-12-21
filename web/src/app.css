@@ -1,5 +1,24 @@
 :root {
   color-scheme: dark;
+
+  --bg-base: #070910;
+  --bg-raised: #10151f;
+  --bg-glass: rgb(16 21 31 / 0.72);
+  --bg-glass-strong: rgb(12 16 24 / 0.92);
+  --line: rgb(255 255 255 / 0.08);
+  --line-strong: rgb(255 255 255 / 0.16);
+  --text: #eef1f7;
+  --text-dim: #aab2c2;
+  --text-faint: #6f788a;
+  --accent: #34d399;
+  --accent-bright: #6ee7b7;
+  --accent-deep: #0f9f74;
+  --accent-glow: rgb(52 211 153 / 0.35);
+  --violet: #818cf8;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 *,
@@ -17,74 +36,147 @@ body,
 
 body {
   overflow: hidden;
-  background: #0b0d12;
-  color: #e5e7eb;
+  background: var(--bg-base);
+  color: var(--text);
   font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizelegibility;
 }
 
 .app {
   position: relative;
   height: 100%;
   min-height: 100vh;
-  background: radial-gradient(circle at 50% 45%, #121722 0%, #0b0d12 62%);
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 42%, rgb(52 211 153 / 0.07) 0%, transparent 68%),
+    radial-gradient(ellipse 45% 40% at 82% 78%, rgb(129 140 248 / 0.06) 0%, transparent 70%),
+    radial-gradient(ellipse 40% 35% at 12% 20%, rgb(56 189 248 / 0.05) 0%, transparent 70%),
+    linear-gradient(160deg, #0b1018 0%, var(--bg-base) 55%, #05070c 100%);
 }
 
+/* The wall is not implemented yet (S30). Until then this layer carries the
+   "3D room" mood with pure CSS: a soft glow and a receding grid. Decorative
+   only — the element is aria-hidden in the DOM. */
 .scene {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.scene::before {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 46%, rgb(52 211 153 / 0.12) 0%, rgb(52 211 153 / 0.04) 26%, transparent 55%),
+    radial-gradient(circle at 50% 46%, rgb(129 140 248 / 0.08) 0%, transparent 42%);
+  content: '';
+  filter: blur(2px);
+}
+
+.scene::after {
+  position: absolute;
+  right: -25%;
+  bottom: -32%;
+  left: -25%;
+  height: 78%;
+  background-image:
+    linear-gradient(rgb(52 211 153 / 0.11) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(52 211 153 / 0.11) 1px, transparent 1px);
+  background-size: 72px 72px;
+  content: '';
+  mask-image: linear-gradient(to top, #000 0%, transparent 72%);
+  opacity: 0.5;
+  transform: perspective(520px) rotateX(66deg);
+  transform-origin: center bottom;
 }
 
 .topbar {
   position: fixed;
-  top: 12px;
-  right: 12px;
-  left: 12px;
+  top: 16px;
+  right: 16px;
+  left: 16px;
   z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 18px;
-  border: 1px solid rgb(255 255 255 / 0.08);
-  border-radius: 12px;
-  background: rgb(15 18 26 / 0.72);
-  backdrop-filter: blur(12px);
+  min-height: 56px;
+  padding: 10px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-glass);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.04) inset,
+    0 12px 40px rgb(0 0 0 / 0.35);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
   margin: 0;
+  color: var(--text);
   font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: #f3f4f6;
+  font-weight: 650;
+  letter-spacing: 0.045em;
+}
+
+/* Faceted gem — a tiny piece of the "3D room" in the brand mark. */
+.brand::before {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, var(--accent-bright) 0%, var(--accent-deep) 55%, var(--violet) 130%);
+  box-shadow: 0 0 14px var(--accent-glow);
+  content: '';
+  transform: rotate(45deg);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.03);
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
-  transition: color 160ms ease;
+  transition: color 160ms ease, border-color 160ms ease, background 160ms ease;
 }
 
 .status::before {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: currentColor;
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.05), 0 0 10px currentColor;
   content: '';
 }
 
 .status--connecting {
-  color: #9ca3af;
+  color: var(--text-dim);
 }
 
 .status--connected {
-  color: #4ade80;
+  border-color: rgb(52 211 153 / 0.24);
+  background: rgb(52 211 153 / 0.07);
+  color: var(--accent);
 }
 
 .status--disconnected {
+  border-color: rgb(248 113 113 / 0.28);
+  background: rgb(248 113 113 / 0.07);
   color: #f87171;
 }

@@ -2,6 +2,7 @@
 node_modules/
 dist/
 dist-server/
+.vite-cache/
 
 # Python
 .venv/
@@ -28,3 +29,4 @@ Thumbs.db
 qq-bridge/.device-cache*
 playwright-report/
 test-results/
+*.miora

@@ -6,6 +6,9 @@ const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   root: 'web',
+  // Keep this checkout's Vite/Vitest cache physically separate from the shared
+  // node_modules so parallel checkouts cannot race on one .vite directory.
+  cacheDir: fileURLToPath(new URL('./.vite-cache', import.meta.url)),
   plugins: [react()],
   server: {
     host: '127.0.0.1',
