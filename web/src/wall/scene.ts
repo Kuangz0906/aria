@@ -7,6 +7,7 @@ export interface WallProbe {
   buildMs: number;
   cardCount: number;
   angle: number;
+  rippleTime: number;
   setAngle: (degrees: number) => void;
   dispose: () => void;
 }
@@ -25,8 +26,15 @@ function injectStyle(): HTMLStyleElement {
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = `
-    .wall-host { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #070910; }
+    .wall-host { position: fixed; inset: 0; z-index: 1; overflow: hidden; background: #070910; }
     .wall-host canvas { display: block; width: 100%; height: 100%; }
+    .wall-host::after {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(ellipse 72% 62% at 50% 48%, transparent 34%, rgb(7 9 16 / 0.34) 74%, rgb(7 9 16 / 0.72) 100%);
+      content: '';
+      pointer-events: none;
+    }
     .wall-slider { position: fixed; bottom: 18px; left: 18px; z-index: 20; width: 240px; accent-color: #4ade80; }
   `;
   document.head.appendChild(style);
@@ -56,6 +64,7 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   const layout = computeWallLayout(tracks);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x070910);
+  scene.fog = new THREE.FogExp2(0x070910, 0.014);
   const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
   camera.position.set(0, 0, -layout.radius + 3.2);
   camera.lookAt(0, 0, -layout.radius);
@@ -65,6 +74,9 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
 
   let frameHandle = 0;
   let disposed = false;
+  let lastFrameAt = performance.now();
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
   const onSlider = (): void => {
     probe.setAngle(Number(slider.value));
   };
@@ -79,6 +91,7 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     buildMs: 0,
     cardCount: layout.poses.length,
     angle: 0,
+    rippleTime: 100,
     setAngle(degrees: number) {
       cards.group.rotation.y = (degrees * Math.PI) / 180;
       probe.angle = degrees;
@@ -89,6 +102,7 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
       disposed = true;
       cancelAnimationFrame(frameHandle);
       slider.removeEventListener('input', onSlider);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('resize', onResize);
       slider.remove();
       cards.dispose();
@@ -99,12 +113,32 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     },
   };
 
+  const onPointerDown = (event: PointerEvent): void => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObject(cards.mesh, false);
+    if (hits.length > 0) {
+      cards.ripple.center.copy(hits[0].point);
+      cards.ripple.time.value = 0;
+      probe.rippleTime = 0;
+    }
+  };
+
   renderer.render(scene, camera);
   probe.buildMs = performance.now() - startedAt;
   slider.addEventListener('input', onSlider);
+  renderer.domElement.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('resize', onResize);
   const frame = (): void => {
     if (disposed) return;
+    const now = performance.now();
+    cards.ripple.time.value += Math.min((now - lastFrameAt) / 1000, 0.1);
+    lastFrameAt = now;
+    probe.rippleTime = cards.ripple.time.value;
     renderer.render(scene, camera);
     frameHandle = requestAnimationFrame(frame);
   };

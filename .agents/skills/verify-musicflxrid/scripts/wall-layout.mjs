@@ -66,6 +66,8 @@ async function run() {
     coverage: {},
     angleViaSlider: null,
     sliderLabel: null,
+    rippleTime: null,
+    consoleErrors: [],
     evidence: ANGLES.map((angle) => `artifacts/wall-${angle}.png`),
     evidenceExists: false,
   };
@@ -81,6 +83,13 @@ async function run() {
 
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const url = message.location()?.url ?? '';
+      if (url.endsWith('/favicon.ico')) return;
+      result.consoleErrors.push(`${message.text()} ${url}`);
+    });
+    page.on('pageerror', (error) => result.consoleErrors.push(error.message));
     await page.goto(`${WEB_URL}?fixture=2000&probe=1`, { waitUntil: 'commit' });
     await page.waitForFunction(
       () => {
@@ -112,6 +121,10 @@ async function run() {
     });
     result.angleViaSlider = await page.evaluate(() => globalThis.window.__wallProbe?.angle ?? null);
 
+    await page.mouse.click(640, 400);
+    await page.waitForTimeout(80);
+    result.rippleTime = await page.evaluate(() => globalThis.window.__wallProbe?.rippleTime ?? null);
+
     result.evidenceExists = ANGLES.every((angle) => existsSync(join(artifactsDir, `wall-${angle}.png`)));
     result.ok =
       result.buildMs !== null &&
@@ -122,6 +135,9 @@ async function run() {
       ANGLES.every((angle) => (result.coverage[angle] ?? 0) >= MIN_COVERAGE) &&
       result.angleViaSlider === 45 &&
       result.sliderLabel === '旋转墙面' &&
+      result.rippleTime !== null &&
+      result.rippleTime < 0.5 &&
+      result.consoleErrors.length === 0 &&
       result.evidenceExists;
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
