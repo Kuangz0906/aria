@@ -4,6 +4,7 @@ export interface WallTrack {
   artist: string;
   platform: 'qq' | 'netease';
   coverUrl: string;
+  playable: boolean;
 }
 
 export interface WallPose {

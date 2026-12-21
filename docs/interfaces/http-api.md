@@ -9,7 +9,7 @@
 - 除 `GET /api/cover` 返回图片二进制外，响应均为 `application/json; charset=UTF-8`。
 - 字段类型以 `shared/src/domain.ts` 为准：`Provider = 'qq' | 'netease'`，`Account`、`Playlist`、`Track`、`LibraryTrack`。
 - 错误响应有两种历史形状，新代码按所在路由理解：
-  - 结构化：`{ "error": { "kind": string, "message": string } }`（登录、封面、`/api/playlists`、`/api/library/import` 的提供方错误）。
+  - 结构化：`{ "error": { "kind": string, "message": string } }`（登录、封面、曲目取流、`/api/playlists`、`/api/library/import` 的提供方错误）。
   - 简式：`{ "error": string, "message"?: string }`（曲库、保险箱、参数校验）。
 - 时间戳均为 Unix 毫秒。时长 `durationMs` 为毫秒。
 
@@ -154,6 +154,22 @@
   - 只删除不再属于任何剩余歌单的曲目。
 - 404：`{ "error": "playlistNotFound" }`
 - 500：`{ "error": "libraryUnavailable", "message": string }`
+
+## 曲目取流
+
+### `POST /api/tracks/:id/stream`
+
+请求体可省略或为 `{ "quality"?: "auto" | "standard" | "high" | "lossless" | "hires" }`（缺省 `auto`）。详见 [stream-play.md](stream-play.md)。
+
+- 200：`{ "url": string, "expiresAt": number, "quality": "standard" | "high" | "lossless" | "hires" }`
+  - 同一 `id` 与 `quality` 在 `expiresAt` 之前返回缓存结果，不重复调用提供方适配器。
+- 400：`{ "error": "invalidRequest" }`
+- 401：`{ "error": { "kind": "notLoggedIn", "message": string } }`（未绑定可用账号或凭证缺失）
+- 404：`{ "error": "trackNotFound" }`（曲库中没有该曲目）或 `{ "error": "providerUnavailable" }`
+- 422：`{ "error": { "kind": "unplayable", "message": string } }`（曲目标记不可播放，或适配器拒绝）
+- 401/422/429/502：结构化提供方错误
+- 500：`{ "error": "libraryUnavailable" | "vaultUnavailable", "message": string }`
+- 502：`{ "error": { "kind": "network", "message": string } }`（适配器网络失败或内部错误）
 
 ## 封面代理
 

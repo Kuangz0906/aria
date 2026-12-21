@@ -19,6 +19,7 @@ function pose(index: number, angle: number, overrides: Partial<WallPose> = {}): 
       artist: 'artist',
       platform: 'qq',
       coverUrl: `https://example.com/${index}.jpg`,
+      playable: true,
     },
     ...overrides,
   };

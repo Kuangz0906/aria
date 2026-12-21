@@ -10,8 +10,10 @@ import { health } from './http/health.ts';
 import { createLibraryRoute } from './http/library.ts';
 import { createLoginRoute } from './http/login.ts';
 import { providers } from './http/providers.ts';
+import { createStreamRoute } from './http/stream.ts';
 import type { LibraryStore } from './library/store.ts';
 import { createBrokenLibrary, isLibraryError, openLibrary, resolveLibraryDir } from './library/store.ts';
+import { createStreamUrlCache } from './playback/url-cache.ts';
 import { createFakeAdapter } from './providers/fake.ts';
 import type { ProviderRegistry } from './providers/registry.ts';
 import { createRegistry, defaultRegistry } from './providers/registry.ts';
@@ -74,6 +76,10 @@ app.route('/', createCoverRoute());
 app.route('/', providers);
 app.route('/', createLoginRoute({ vault, registry, devFakeLogin }));
 app.route('/', createLibraryRoute({ store: libraryStore, vault, registry }));
+app.route(
+  '/',
+  createStreamRoute({ store: libraryStore, vault, registry, cache: createStreamUrlCache() }),
+);
 app.route(
   '/',
   createAccountsRoute({
