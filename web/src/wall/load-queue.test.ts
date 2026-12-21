@@ -57,8 +57,6 @@ describe('angularDistance', () => {
 
 describe('viewAngleFromRotation', () => {
   it('keeps the centred card at the group rotation angle, not its negation', () => {
-    // With the camera fixed at angle 0, rotating the wall by +90° brings the
-    // card authored at +90° into view. The loader must prioritise that card.
     const rotation = Math.PI / 2;
     const centre = pose(1, rotation);
     const behind = pose(2, -rotation);

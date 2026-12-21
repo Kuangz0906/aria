@@ -33,8 +33,6 @@ export function angularDistance(a: number, b: number): number {
   return Math.abs(wrapAngle(a - b));
 }
 
-// The camera is fixed at angle 0. A card authored at angle α lands at α − θ
-// once the wall group rotates by θ radians, so the card centred in view is α = θ.
 export function viewAngleFromRotation(groupRotationY: number): number {
   return wrapAngle(groupRotationY);
 }

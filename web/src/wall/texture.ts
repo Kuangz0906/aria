@@ -41,7 +41,7 @@ export function createCoverAtlas(
   const lastUsed = new Map<number, number>();
   let clock = 0;
   let nextSlot = 0;
-  let dirty = false;
+  let pendingUpload = false;
 
   function setUv(index: number, slot: number): void {
     const column = slot % columns;
@@ -95,7 +95,7 @@ export function createCoverAtlas(
     }
     setUv(index, slot);
     opacity[index] = 0;
-    dirty = true;
+    pendingUpload = true;
   }
 
   return {
@@ -108,9 +108,9 @@ export function createCoverAtlas(
     },
     assign,
     flush(): void {
-      if (!dirty) return;
+      if (!pendingUpload) return;
       texture.needsUpdate = true;
-      dirty = false;
+      pendingUpload = false;
     },
     dispose(): void {
       texture.dispose();
