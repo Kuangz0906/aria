@@ -1,69 +1,88 @@
 .playbar {
+  --cover-accent: 148 163 184;
+  --accent-wash: rgb(var(--cover-accent) / 0.42);
+  --accent-line: rgb(var(--cover-accent) / 0.72);
+
   position: fixed;
   left: 50%;
   bottom: 18px;
   z-index: 20;
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) minmax(0, 1.7fr) minmax(128px, 0.8fr);
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 1.7fr) minmax(128px, 0.8fr);
   align-items: center;
-  gap: 18px;
-  width: min(860px, calc(100vw - 32px));
-  padding: 12px 20px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  background: var(--bg-glass-strong);
+  gap: 20px;
+  width: min(880px, calc(100vw - 32px));
+  padding: 12px 18px;
+  border: 1px solid rgb(255 255 255 / 0.07);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, rgb(24 28 38 / 0.78), rgb(11 14 21 / 0.92)),
+    linear-gradient(100deg, var(--accent-wash), transparent 68%);
   box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.06) inset,
-    0 18px 56px rgb(0 0 0 / 0.55);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+    0 1px 0 rgb(255 255 255 / 0.05) inset,
+    0 20px 60px rgb(0 0 0 / 0.6),
+    0 0 80px -12px var(--accent-wash);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
   color: var(--text);
   pointer-events: auto;
   transform: translateX(-50%);
+  transition: box-shadow 400ms ease;
 }
 
-.playbar::before {
+.playbar__ambient {
   position: absolute;
-  top: -1px;
-  right: 22px;
-  left: 22px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgb(110 231 183 / 0.6), transparent);
-  box-shadow: 0 0 10px rgb(110 231 183 / 0.3);
-  content: '';
+  inset: -1px;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
   pointer-events: none;
+}
+
+.playbar__ambient::before {
+  position: absolute;
+  top: -78px;
+  left: 2%;
+  width: 58%;
+  height: 170px;
+  background: radial-gradient(ellipse at center, var(--accent-wash), transparent 70%);
+  content: '';
+  filter: blur(20px);
 }
 
 .playbar__track {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
   min-width: 0;
 }
 
 .playbar__cover {
   display: block;
   flex: 0 0 auto;
-  width: 46px;
-  height: 46px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 0.4);
+  width: 54px;
+  height: 54px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 13px;
+  box-shadow:
+    0 8px 22px rgb(0 0 0 / 0.5),
+    0 0 22px -10px var(--accent-line);
   object-fit: cover;
+  transition: box-shadow 400ms ease;
 }
 
 .playbar__cover--empty {
   display: grid;
   place-items: center;
-  background: linear-gradient(150deg, rgb(52 211 153 / 0.18), rgb(129 140 248 / 0.14));
-  color: var(--text-dim);
-  font-size: 20px;
+  background: linear-gradient(150deg, rgb(var(--cover-accent) / 0.22), rgb(255 255 255 / 0.04));
+  color: rgb(255 255 255 / 0.7);
+  font-size: 22px;
 }
 
 .playbar__meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -93,7 +112,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -101,30 +120,29 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 14px;
 }
 
 .playbar__btn {
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
-  border: 1px solid transparent;
+  border: none;
   border-radius: 50%;
   appearance: none;
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background 140ms ease,
-    border-color 140ms ease,
-    transform 140ms var(--ease);
+    color 160ms ease,
+    background 160ms ease,
+    transform 160ms var(--ease);
 }
 
 .playbar__btn:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.06);
+  background: rgb(255 255 255 / 0.07);
   color: var(--text);
 }
 
@@ -133,28 +151,34 @@
 }
 
 .playbar__btn:focus-visible {
-  outline: 2px solid var(--accent-bright);
+  outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
 
 .playbar__btn:disabled {
   cursor: default;
-  opacity: 0.35;
+  opacity: 0.3;
 }
 
 .playbar__btn--primary {
-  width: 38px;
-  height: 38px;
-  border-color: rgb(52 211 153 / 0.35);
-  background: linear-gradient(160deg, rgb(52 211 153 / 0.24), rgb(15 159 116 / 0.18));
-  box-shadow: 0 0 18px rgb(52 211 153 / 0.18);
-  color: var(--accent-bright);
+  width: 40px;
+  height: 40px;
+  background: rgb(255 255 255 / 0.94);
+  box-shadow:
+    0 4px 18px rgb(0 0 0 / 0.4),
+    0 0 24px -8px var(--accent-line);
+  color: #0b0e15;
+  transition:
+    background 200ms ease,
+    box-shadow 300ms ease,
+    transform 160ms var(--ease);
 }
 
 .playbar__btn--primary:hover:not(:disabled) {
-  border-color: rgb(110 231 183 / 0.6);
-  background: linear-gradient(160deg, rgb(52 211 153 / 0.34), rgb(15 159 116 / 0.24));
-  color: #ffffff;
+  background: #ffffff;
+  box-shadow:
+    0 4px 20px rgb(0 0 0 / 0.45),
+    0 0 30px -6px var(--accent-line);
 }
 
 .playbar__timeline {
@@ -167,7 +191,7 @@
 .playbar__time {
   flex: 0 0 auto;
   min-width: 38px;
-  color: var(--text-dim);
+  color: var(--text-faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.03em;
@@ -175,7 +199,7 @@
 
 .playbar__time--current {
   text-align: right;
-  color: var(--text);
+  color: var(--text-dim);
 }
 
 .playbar__progress {
@@ -191,29 +215,28 @@
 }
 
 .playbar__progress:focus-visible .playbar__progress-track {
-  box-shadow: 0 0 0 2px rgb(110 231 183 / 0.55);
+  box-shadow: 0 0 0 2px var(--accent-line);
 }
 
 .playbar__progress-track {
   position: relative;
   width: 100%;
-  height: 4px;
+  height: 3px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.12);
-  box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.35);
-  transition: height 120ms ease;
+  background: rgb(255 255 255 / 0.13);
+  transition: height 140ms ease;
 }
 
 .playbar__progress:hover .playbar__progress-track {
-  height: 6px;
+  height: 5px;
 }
 
 .playbar__progress-fill {
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, rgb(255 255 255 / 0.58) 0%, rgb(255 255 255 / 0.9) 70%, #ffffff 100%);
-  box-shadow: 0 0 8px rgb(255 255 255 / 0.45);
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.6) 0%, rgb(255 255 255 / 0.92) 75%, #ffffff 100%);
+  box-shadow: 0 0 10px rgb(255 255 255 / 0.5);
   transition: width 120ms linear;
 }
 
@@ -225,13 +248,13 @@
   border-radius: 50%;
   background: #ffffff;
   box-shadow:
-    0 0 0 3px rgb(255 255 255 / 0.28),
+    0 0 0 3px rgb(255 255 255 / 0.22),
     0 2px 8px rgb(0 0 0 / 0.5);
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, -50%);
   transition:
-    opacity 120ms ease,
+    opacity 140ms ease,
     left 120ms linear;
 }
 
@@ -244,7 +267,7 @@
   position: absolute;
   bottom: calc(100% + 4px);
   padding: 3px 7px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid rgb(255 255 255 / 0.1);
   border-radius: 6px;
   background: rgb(12 16 24 / 0.94);
   box-shadow: 0 6px 16px rgb(0 0 0 / 0.45);
@@ -257,8 +280,8 @@
   pointer-events: none;
   transform: translate(-50%, 4px);
   transition:
-    opacity 120ms ease,
-    transform 120ms var(--ease);
+    opacity 140ms ease,
+    transform 140ms var(--ease);
 }
 
 .playbar__hover-time--visible {
@@ -277,7 +300,7 @@
 .playbar__volume {
   width: 84px;
   min-width: 0;
-  height: 4px;
+  height: 3px;
   margin: 0;
   appearance: none;
   -webkit-appearance: none;
@@ -288,28 +311,28 @@
 }
 
 .playbar__volume::-webkit-slider-thumb {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   appearance: none;
   -webkit-appearance: none;
   border-radius: 50%;
-  background: var(--accent-bright);
-  box-shadow: 0 0 10px rgb(52 211 153 / 0.4);
+  background: rgb(255 255 255 / 0.9);
+  box-shadow: 0 0 10px -2px var(--accent-line);
   cursor: pointer;
 }
 
 .playbar__volume::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border: none;
   border-radius: 50%;
-  background: var(--accent-bright);
-  box-shadow: 0 0 10px rgb(52 211 153 / 0.4);
+  background: rgb(255 255 255 / 0.9);
+  box-shadow: 0 0 10px -2px var(--accent-line);
   cursor: pointer;
 }
 
 .playbar__volume:focus-visible {
-  box-shadow: 0 0 0 2px rgb(110 231 183 / 0.55);
+  box-shadow: 0 0 0 2px var(--accent-line);
 }
 
 @media (max-width: 720px) {

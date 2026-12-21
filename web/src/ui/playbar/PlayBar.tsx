@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
+  CSSProperties as ReactCSSProperties,
   ChangeEvent as ReactChangeEvent,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
@@ -40,9 +41,10 @@ function ratioAt(element: HTMLElement, clientX: number): number {
 export interface PlayBarProps {
   controller: PlaybackController | null;
   tracks: readonly WallTrack[];
+  accent?: string;
 }
 
-export function PlayBar({ controller, tracks }: PlayBarProps) {
+export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
   const [state, setState] = useState<PlaybackState>(() => controller?.state() ?? IDLE_STATE);
   const [coverFailed, setCoverFailed] = useState(false);
   const [dragMs, setDragMs] = useState<number | null>(null);
@@ -156,7 +158,13 @@ export function PlayBar({ controller, tracks }: PlayBarProps) {
   };
 
   return (
-    <footer className={`playbar${track === null ? ' playbar--idle' : ''}`} role="region" aria-label="播放条">
+    <footer
+      className={`playbar${track === null ? ' playbar--idle' : ''}`}
+      role="region"
+      aria-label="播放条"
+      style={accent === '' ? undefined : ({ '--cover-accent': accent } as ReactCSSProperties)}
+    >
+      <div className="playbar__ambient" aria-hidden="true" />
       <div className="playbar__track">
         {track !== null && coverSrc !== '' && !coverFailed ? (
           <img className="playbar__cover" src={coverSrc} alt="" onError={() => setCoverFailed(true)} />
