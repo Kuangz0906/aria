@@ -1,7 +1,7 @@
 .focusbar {
   position: fixed;
   left: 50%;
-  bottom: 56px;
+  bottom: 104px;
   z-index: 20;
   width: min(360px, 72vw);
   padding: 10px 16px 12px;
