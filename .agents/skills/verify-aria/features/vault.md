@@ -17,20 +17,20 @@ The local service keeps signed-in accounts and their credentials in an encrypted
 - Start the service with `npm run dev` or `npm run dev:server`; the vault directory is `data/vault/` under the repo unless `MFR_DATA_DIR` points elsewhere.
 - Request `GET http://127.0.0.1:8787/api/accounts` directly or through the Vite proxy at `http://127.0.0.1:5173/api/accounts` to see stored accounts.
 - Start the service with `MFR_DEV_FAKE_LOGIN=1` and send `POST http://127.0.0.1:8787/api/dev/fake-login` to bind a fake QQ account for local development.
-- Run `node .agents/skills/verify-musicflxrid/scripts/vault-check.mjs` for the scripted end-to-end vault proof on its own temp data directory.
+- Run `node .agents/skills/verify-aria/scripts/vault-check.mjs` for the scripted end-to-end vault proof on its own temp data directory.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer and `node_modules/` installed.
+- Run every command from the repo root `D:\Aria`; Node 22 or newer and `node_modules/` installed.
 - Port `127.0.0.1:8797` is free. The script starts its own service instance there with a temp `MFR_DATA_DIR` and never reads or writes the repo `data/` directory.
 
-- **Scripted vault proof.** Run `node .agents/skills/verify-musicflxrid/scripts/vault-check.mjs`. Exit code `0`; one JSON line with `"ok": true`, `port: 8797`, positive `firstLoadMs` and `secondLoadMs`, `accountId: "qq:10001"`, `accountsAfterRestart` containing `"qq:10001"`, `vaultFiles` listing `vault.bin` (starts with `MFRV`) and `vault.key` (32 bytes) both with `binary: true`, `ciphertextLeaksPlaintext: false`, `logLeaksPlaintext: false`, and `devRouteDisabledAfterRestart: true`. On failure it prints `{ ok: false, error }` and exits `1`.
+- **Scripted vault proof.** Run `node .agents/skills/verify-aria/scripts/vault-check.mjs`. Exit code `0`; one JSON line with `"ok": true`, `port: 8797`, positive `firstLoadMs` and `secondLoadMs`, `accountId: "qq:10001"`, `accountsAfterRestart` containing `"qq:10001"`, `vaultFiles` listing `vault.bin` (starts with `MFRV`) and `vault.key` (32 bytes) both with `binary: true`, `ciphertextLeaksPlaintext: false`, `logLeaksPlaintext: false`, and `devRouteDisabledAfterRestart: true`. On failure it prints `{ ok: false, error }` and exits `1`.
 - **Fresh start timing line.** Start `npm run dev:server` with the repo data dir; stdout includes `[vault] loaded in <N> ms (0 accounts)` and `curl -s http://127.0.0.1:8787/api/accounts` returns `{"accounts":[]}`.
 - **Dev fake login.** Restart the service with `MFR_DEV_FAKE_LOGIN=1` (for example `MFR_DEV_FAKE_LOGIN=1 npm run dev:server`). `curl -s -X POST http://127.0.0.1:8787/api/dev/fake-login` returns 200 with an account whose `provider` is `qq`, `data/vault/vault.bin` and `data/vault/vault.key` exist, and `GET /api/accounts` lists the account without any credential field. Restarting without the variable makes the same POST return 404 while `/api/accounts` still lists the account.
 - **Corrupt vault stays up.** With the service stopped, overwrite one byte in the middle of `data/vault/vault.bin`. On the next start stderr logs `[vault] failed to load: corrupt: vault data is corrupt`, `curl -s -i http://127.0.0.1:8787/api/accounts` returns HTTP 500 with `{"error":"vaultUnavailable","message":"vault data is corrupt"}`, and `curl -s http://127.0.0.1:8787/api/health` still returns 200.
-- **Proof and teardown.** Keep the `vault-check.mjs` JSON line, confirm no listener remains on 8797 afterwards (`netstat -ano | grep ":8797 "` prints nothing), and run `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` to confirm the usual 5173 and 8787 ports were untouched.
+- **Proof and teardown.** Keep the `vault-check.mjs` JSON line, confirm no listener remains on 8797 afterwards (`netstat -ano | grep ":8797 "` prints nothing), and run `node .agents/skills/verify-aria/scripts/doctor.mjs` to confirm the usual 5173 and 8787 ports were untouched.
 - **Data pull replaces data.** With the service stopped and a source checkout path ready, run `npm run data:pull -- --from <checkout path>`. Exit code `0`; stdout JSON has `"ok": true`, `from`, `to`, `files`, `bytes`. The current `data/` then matches the source `data/`: files only present in the old target are gone, and a source vault with only `vault.key` leaves a valid empty vault instead of mismatching an old `vault.bin`.
 
 ## Gotchas

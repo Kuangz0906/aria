@@ -1,6 +1,6 @@
 # Account page
 
-The topbar no longer carries the `MusicFlxRid` text. The account entry on the right opens a standalone dark surface for binding a music account and reading the four-step usage guide. The QR bind dialog sits above that surface; after a successful login the account page closes itself and the playlist drawer appears.
+The topbar no longer carries the `Aria` text. The account entry on the right opens a standalone dark surface for binding a music account and reading the four-step usage guide. The QR bind dialog sits above that surface; after a successful login the account page closes itself and the playlist drawer appears.
 
 ## Sub-features
 
@@ -16,16 +16,16 @@ The topbar no longer carries the `MusicFlxRid` text. The account entry on the ri
 - Read the account state and the usage guide, then click `绑定 QQ 音乐` to scan.
 - Close the page with the × button or Escape when the bind dialog is not open.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - `account-page.mjs` starts dev with a temp `MFR_DATA_DIR` and `MFR_DEV_FAKE_LOGIN=1`, so the fake QR confirms itself without an operator.
 
-- **Full account page flow.** Run `node .agents/skills/verify-musicflxrid/scripts/account-page.mjs`. Exit code `0`; one JSON line with `brandAbsent: true`, `pageShown: true`, `steps: 4`, `bindOpened: true`, `escapeKeptPage: true`, `pageClosed: true`, `focusRestored: true`, `successAutoClosed: true`, `drawerOpened: true`, `consoleErrors: []`, and `artifacts/account-page.png`. The screenshot shows the page with `账号与登录`, `当前账号`, `登录平台`, four numbered guide steps and the local-credential note. The measured run passed every field.
+- **Full account page flow.** Run `node .agents/skills/verify-aria/scripts/account-page.mjs`. Exit code `0`; one JSON line with `brandAbsent: true`, `pageShown: true`, `steps: 4`, `bindOpened: true`, `escapeKeptPage: true`, `pageClosed: true`, `focusRestored: true`, `successAutoClosed: true`, `drawerOpened: true`, `consoleErrors: []`, and `artifacts/account-page.png`. The screenshot shows the page with `账号与登录`, `当前账号`, `登录平台`, four numbered guide steps and the local-credential note. The measured run passed every field.
 - **QR flows after the redesign.** The scripts `verify.mjs app --scenario qr-show`, `qr-states.mjs`, `qr-real.mjs` and `playlist-real.mjs` now click `button.account-entry` and then `button.account-login-qq` before reaching `button.bind-platform`. Their existing assertions are unchanged.
-- **Teardown.** The script removes its temp data directory and stops dev. `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` then exits `1` with empty `listeners`.
+- **Teardown.** The script removes its temp data directory and stops dev. `node .agents/skills/verify-aria/scripts/doctor.mjs` then exits `1` with empty `listeners`.
 
 ## Gotchas
 

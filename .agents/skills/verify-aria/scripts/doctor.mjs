@@ -63,7 +63,7 @@ const healthOk =
   typeof healthBody === 'object' &&
   healthBody !== null &&
   healthBody.status === 'ok' &&
-  healthBody.service === 'musicflxrid';
+  healthBody.service === 'aria';
 if (!healthOk) {
   reasons.push(
     `GET ${HEALTH_URL} did not return ok: ${health.error ?? `HTTP ${health.statusCode}`}`,

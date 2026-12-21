@@ -18,19 +18,19 @@ The local service imports selected playlists from bound accounts into a local JS
 - `POST /api/library/import` with `{"playlistIds":["qq:..."]}` to start an import; poll `GET /api/library/import/<jobId>` until `status` is `done` or `failed`.
 - `GET /api/library` to read the imported playlists and tracks.
 - `DELETE /api/library/playlists/<playlistId>` to remove a playlist from the library.
-- Run `node .agents/skills/verify-musicflxrid/scripts/library-check.mjs` for the scripted fake-adapter proof.
-- Run `npx tsx .agents/skills/verify-musicflxrid/scripts/library-real.mts` for the real-account import proof using the M0 credential.
+- Run `node .agents/skills/verify-aria/scripts/library-check.mjs` for the scripted fake-adapter proof.
+- Run `npx tsx .agents/skills/verify-aria/scripts/library-real.mts` for the real-account import proof using the M0 credential.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer and `node_modules/` installed.
+- Run every command from the repo root `D:\Aria`; Node 22 or newer and `node_modules/` installed.
 - `library-check.mjs` uses port `8799` and a temp `MFR_DATA_DIR`; `library-real.mts` uses port `8796` and a temp `MFR_DATA_DIR`. Both ports must be free and both scripts stop only the process tree they started.
 - `library-real.mts` needs `data/m0/qq-credential.json` and network access to QQ Music; it seeds the temp vault with that credential and never touches repo `data/`. Set `MFR_LIBRARY_REAL_PICK=largest` to import the largest playlist instead of the smallest.
 
-- **Scripted fake-adapter flow.** Run `node .agents/skills/verify-musicflxrid/scripts/library-check.mjs`. Exit code `0`; one JSON line with `"ok": true`, `playlists` length 2, `commuteJob.status: "done"`, `commuteJob.importedTracks: 3`, `libraryAfterCommute.tracks: 3`, `unplayableFlagged: true`, `hasOrders: true`, `bothJob.importedTracks: 5`, `libraryAfterBoth.tracks: 5`, `removedTracks: 3`, `libraryFile.version: 1`, `libraryFile.files: ["library.json"]`, `libraryFile.tracks: 2`, `libraryLeaksCredential: false`, `logLeaksCredential: false`, `logHasTiming: true`, `portReleased: true`.
-- **Real-account import.** Run `npx tsx .agents/skills/verify-musicflxrid/scripts/library-real.mts`. Exit code `0`; one JSON line with `"ok": true`, `playlist.trackCount`, `importedTracks` equal to `playlistTrackCount`, `libraryTracks` equal to `importedTracks` minus `duplicatesDeduped`, `job.status: "done"`, `job.errors: []`, `elapsedMs <= 30000`, `vaultPersisted: true`, `repoDataUnchanged: true`. The measured run on 2026-12-21 imported the smallest playlist (21 tracks) in 1068 ms; with `MFR_LIBRARY_REAL_PICK=largest` it imported 821 tracks in 5011 ms with 8 tracks flagged unplayable.
+- **Scripted fake-adapter flow.** Run `node .agents/skills/verify-aria/scripts/library-check.mjs`. Exit code `0`; one JSON line with `"ok": true`, `playlists` length 2, `commuteJob.status: "done"`, `commuteJob.importedTracks: 3`, `libraryAfterCommute.tracks: 3`, `unplayableFlagged: true`, `hasOrders: true`, `bothJob.importedTracks: 5`, `libraryAfterBoth.tracks: 5`, `removedTracks: 3`, `libraryFile.version: 1`, `libraryFile.files: ["library.json"]`, `libraryFile.tracks: 2`, `libraryLeaksCredential: false`, `logLeaksCredential: false`, `logHasTiming: true`, `portReleased: true`.
+- **Real-account import.** Run `npx tsx .agents/skills/verify-aria/scripts/library-real.mts`. Exit code `0`; one JSON line with `"ok": true`, `playlist.trackCount`, `importedTracks` equal to `playlistTrackCount`, `libraryTracks` equal to `importedTracks` minus `duplicatesDeduped`, `job.status: "done"`, `job.errors: []`, `elapsedMs <= 30000`, `vaultPersisted: true`, `repoDataUnchanged: true`. The measured run on 2026-12-21 imported the smallest playlist (21 tracks) in 1068 ms; with `MFR_LIBRARY_REAL_PICK=largest` it imported 821 tracks in 5011 ms with 8 tracks flagged unplayable.
 - **Unit proof.** Run `npm run test:unit`. `store.test.ts`, `importer.test.ts` and `http/library.test.ts` cover dedupe, per-playlist orders, exclusive removal, partial failure, single active job, bounded job history, no credentials in jobs or logs, corrupt file handling and a 1000-track stub import under 30 seconds.
 - **Storage proof.** After `library-check.mjs` or `library-real.mts` the temp `library/library.json` exists with `version: 1`, no `.tmp` file remains, and the temp data directory is removed on exit. Repo `data/` stays unchanged.
 

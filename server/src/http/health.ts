@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 
-type HealthBody = { status: 'ok'; service: 'musicflxrid' };
+type HealthBody = { status: 'ok'; service: 'aria' };
 
-const healthBody: HealthBody = { status: 'ok', service: 'musicflxrid' };
+const healthBody: HealthBody = { status: 'ok', service: 'aria' };
 
 export const health = new Hono().get('/api/health', (c) => c.json(healthBody, 200));

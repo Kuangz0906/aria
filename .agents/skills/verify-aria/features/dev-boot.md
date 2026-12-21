@@ -13,21 +13,21 @@ One `npm run dev` starts both halves of the app, the Vite page on `http://127.0.
 ## How to get to it (user POV)
 
 - Run `npm run dev` from the repo root and open `http://127.0.0.1:5173/` in a browser.
-- Run `node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot`, which launches dev, proves the boot state and stops dev for you.
+- Run `node .agents/skills/verify-aria/scripts/verify.mjs boot`, which launches dev, proves the boot state and stops dev for you.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Repo root `D:\MusicFlxRid`, `node_modules/` installed, Node 22 or newer, system Chrome or Edge installed.
+- Repo root `D:\Aria`, `node_modules/` installed, Node 22 or newer, system Chrome or Edge installed.
 - Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`; `doctor.mjs` exits `1` with empty `listeners`.
 
-- **Scripted boot.** Run `node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot`. Exit code `0`; one JSON line `{"ok":true,"scenario":"boot","status":"本地服务已连接","interactiveMs":...,"health":{"statusCode":200,"body":{"status":"ok","service":"musicflxrid"}},"evidence":"artifacts/boot.png","evidenceExists":true}`.
+- **Scripted boot.** Run `node .agents/skills/verify-aria/scripts/verify.mjs boot`. Exit code `0`; one JSON line `{"ok":true,"scenario":"boot","status":"本地服务已连接","interactiveMs":...,"health":{"statusCode":200,"body":{"status":"ok","service":"aria"}},"evidence":"artifacts/boot.png","evidenceExists":true}`.
 - **Probe report.** Run `node tests/e2e/boot.mjs`. Exit code `0`; JSON has `"ok": true`, `frames.count >= 30`, `frames.fps > 0`, `inputLatency.samples > 0`, positive `boot.moduleLoadMs`, `boot.domContentLoadedMs`, `boot.loadEventMs`, and `interactiveMs` measured in the page when the status first read connected. The script moves the mouse five times before sampling so the input latency collector has samples. An example run reports `frames.count: 300`, `frames.fps: 144.0`, `boot: { moduleLoadMs: 298.5, domContentLoadedMs: 379.4, loadEventMs: 404.6 }`.
 - **Probe overhead.** Run `node tests/e2e/probe-overhead.mjs`. Exit code `0`; JSON has `"ok": true`, `rounds` with 3 entries of `{ baselineFps, probeFps, dropPct }`, and `medianDropPct <= 5`. An example run reports rounds `[-0.01, 0, -0.24]` and `medianDropPct: -0.01`.
 - **Build time.** Run `node tests/e2e/build-time.mjs`. Exit code `0`; JSON has `"ok": true`, positive `buildMs`, `exitCode: 0`, and `timedOut: false`.
-- **Manual readiness.** Run `npm run dev`, then in a second terminal run `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs`. Exit code `0` and `"ok": true`. Open `http://127.0.0.1:5173/` and read `本地服务已连接` in `#server-status`.
-- **Teardown check.** After any scripted run exits, run `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` and `ls .agents/skills/verify-musicflxrid/artifacts`. The doctor exits `1` with empty `listeners`, and `boot.png` is still present.
+- **Manual readiness.** Run `npm run dev`, then in a second terminal run `node .agents/skills/verify-aria/scripts/doctor.mjs`. Exit code `0` and `"ok": true`. Open `http://127.0.0.1:5173/` and read `本地服务已连接` in `#server-status`.
+- **Teardown check.** After any scripted run exits, run `node .agents/skills/verify-aria/scripts/doctor.mjs` and `ls .agents/skills/verify-aria/artifacts`. The doctor exits `1` with empty `listeners`, and `boot.png` is still present.
 
 ## Gotchas
 

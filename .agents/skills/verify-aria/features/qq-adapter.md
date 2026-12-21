@@ -18,17 +18,17 @@ The local service registers a `qq` provider adapter that implements the same pro
 - Run `npm run test:unit` for the recorded contract and adapter behavior.
 - Run `npm run test:qq-real` when you are ready to scan the QQ Music QR code with the mobile app.
 - Run `npm run bench:qq` for the adapter latency report.
-- Run `node .agents/skills/verify-musicflxrid/scripts/qq-check.mjs` for the scripted sidecar token/loopback and provider-list proof.
+- Run `node .agents/skills/verify-aria/scripts/qq-check.mjs` for the scripted sidecar token/loopback and provider-list proof.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, and `uv` available for the Python sidecar.
+- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, and `uv` available for the Python sidecar.
 - Port `127.0.0.1:8798` is free and no stale sidecar listener remains. The script uses a temp `MFR_DATA_DIR` and never touches repo `data/`.
 - `qq-check.mjs` needs no login. `test:qq-real` needs the operator, the mobile QQ app, and network access to QQ Music.
 
-- **Scripted sidecar and provider proof.** Run `node .agents/skills/verify-musicflxrid/scripts/qq-check.mjs`. Exit code `0`; one JSON line with `"ok": true`, `sidecar.unauthStatus: 401`, `sidecar.healthStatus: 200`, `sidecar.healthBody: {"status":"ok"}`, `sidecar.loopbackOnly: true`, `server.providersStatus: 200`, `server.providers` equal to `["fake","qq"]`, and `server.accountsStatus: 200`.
+- **Scripted sidecar and provider proof.** Run `node .agents/skills/verify-aria/scripts/qq-check.mjs`. Exit code `0`; one JSON line with `"ok": true`, `sidecar.unauthStatus: 401`, `sidecar.healthStatus: 200`, `sidecar.healthBody: {"status":"ok"}`, `sidecar.loopbackOnly: true`, `server.providersStatus: 200`, `server.providers` equal to `["fake","qq"]`, and `server.accountsStatus: 200`.
 - **Provider list on the dev service.** Start `npm run dev:server` and run `curl -s http://127.0.0.1:8787/api/providers`. Expect 200 `{"providers":["fake","qq"]}`; `GET /api/accounts` still answers 200 and no Python sidecar process is started until a QQ method is called.
 - **Recorded contract.** Run `npm run test:unit`. The `qq` contract tests pass offline against the recorded fixture; `npm run test:contract` still covers the fake adapter only.
 - **Real-platform contract (operator scan).** Run `npm run test:qq-real`. A QR PNG is written to `data/qq-contract-qr.png` and opened with the default viewer; scan it in mobile QQ and confirm. The terminal prints status transitions (`waiting`, `scanned`, `confirmed`) and then the full contract suite runs against the live platform. Exit code `0` when every contract test passes. Credentials and QR contents are never printed.

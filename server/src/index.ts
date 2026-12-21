@@ -115,5 +115,5 @@ if (!devFakeLogin) {
 }
 
 serve({ fetch: app.fetch, hostname: HOST, port: PORT }, (info) => {
-  console.log(`MusicFlxRid server listening on http://${HOST}:${info.port}`);
+  console.log(`Aria server listening on http://${HOST}:${info.port}`);
 });

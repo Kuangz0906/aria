@@ -156,7 +156,7 @@ async function main() {
       health.status === 200 &&
       health.contentType.toLowerCase().includes('application/json') &&
       body?.status === 'ok' &&
-      body?.service === 'musicflxrid';
+      body?.service === 'aria';
 
     const { listeners, restrictedOk } = readListeners();
     result.listeners = listeners;

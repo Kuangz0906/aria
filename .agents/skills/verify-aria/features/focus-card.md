@@ -15,14 +15,14 @@ With `?fixture=2000` one card in the centre of the wall is the focus: it is enla
 - Open `http://127.0.0.1:5173/?fixture=2000`. The centred card is enlarged and outlined; the cards to both sides fade toward dark.
 - Press `←` or `→`. The focus moves to the adjacent card, the wall turns to centre it, and the info strip updates. The bottom-left rotation slider was removed at operator request on 2026-12-21.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - The script starts its own dev with a temp `MFR_DATA_DIR`, needs no login or vault data, and stops only the tree it started.
 
-- **Focus transform, info strip, dimming and frame rate.** Run `node .agents/skills/verify-musicflxrid/scripts/focus-card.mjs`. Exit code `0`; one JSON line with `"ok": true` and fields for the focus index, the focus title and artist, the WebGL outline flag, `angleFocusMoved`/`angleFocusAligned`, the brightness sampling, the frame rate against 55, and `artifacts/focus-card.png`. The script reads `window.__wallProbe`, switches focus through several indices, reads the rendered `.focusbar__title` text and the progressbar role, checks `progressWhiteGlass: true` (height <= 2.5px, white fill, translucent white track, blurred focusbar panel), calls `setAngle(45)` and checks the focus angle is within 0.02 rad of it, samples the canvas around the focus versus the flank for the dimming, and writes a screenshot with the enlarged centred card.
+- **Focus transform, info strip, dimming and frame rate.** Run `node .agents/skills/verify-aria/scripts/focus-card.mjs`. Exit code `0`; one JSON line with `"ok": true` and fields for the focus index, the focus title and artist, the WebGL outline flag, `angleFocusMoved`/`angleFocusAligned`, the brightness sampling, the frame rate against 55, and `artifacts/focus-card.png`. The script reads `window.__wallProbe`, switches focus through several indices, reads the rendered `.focusbar__title` text and the progressbar role, checks `progressWhiteGlass: true` (height <= 2.5px, white fill, translucent white track, blurred focusbar panel), calls `setAngle(45)` and checks the focus angle is within 0.02 rad of it, samples the canvas around the focus versus the flank for the dimming, and writes a screenshot with the enlarged centred card.
 - **Unit proof.** Run `npm run test:unit`. `web/src/wall/focus.test.ts` proves the pure brightness function.
 - **Teardown.** The script removes its temp data directory and stops dev; `doctor.mjs` then exits `1` with empty listeners.
 
