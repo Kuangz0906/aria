@@ -24,13 +24,26 @@ function hashId(id: string): number {
   return Math.abs(value);
 }
 
+const UNPLAYABLE_BASE = 0x333333;
+const UNPLAYABLE_DIM = 0.55;
+
 function poseColor(pose: WallPose): THREE.Color {
   if (pose.fill || pose.track === null) return new THREE.Color(0x1b202b);
+  if (!pose.track.playable) return new THREE.Color(UNPLAYABLE_BASE);
   const hash = hashId(pose.track.id);
   const hueBase = pose.track.platform === 'qq' ? 0.44 : 0.99;
   const hue = (hueBase + ((hash % 17) - 8) * 0.006 + 1) % 1;
   const lightness = 0.17 + ((hash >> 4) % 10) / 100;
   return new THREE.Color().setHSL(hue, 0.34, lightness);
+}
+
+function createGreyAttribute(poses: readonly WallPose[]): THREE.InstancedBufferAttribute {
+  const grey = new Float32Array(poses.length);
+  for (let index = 0; index < poses.length; index += 1) {
+    const track = poses[index].track;
+    grey[index] = track !== null && !track.playable ? 1 : 0;
+  }
+  return new THREE.InstancedBufferAttribute(grey, 1);
 }
 
 function noteTexture(): THREE.CanvasTexture {
@@ -108,6 +121,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
 
   const coverGeometry = new THREE.PlaneGeometry(layout.cardWidth, layout.cardHeight);
   coverGeometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
+  coverGeometry.setAttribute('aGrey', createGreyAttribute(layout.poses));
   const coverMaterial = new THREE.ShaderMaterial({
     uniforms: { map: { value: coverAtlas.texture }, ...brightness },
     vertexShader: `
@@ -115,14 +129,17 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       attribute vec2 uvScale;
       attribute float instanceOpacity;
       attribute float aAngle;
+      attribute float aGrey;
       ${BRIGHTNESS_UNIFORM_DECL}
       varying vec2 vUv;
       varying float vOpacity;
       varying float vBrightness;
+      varying float vGrey;
       ${BRIGHTNESS_GLSL}
       void main() {
         vUv = uvOffset + uv * uvScale;
         vOpacity = instanceOpacity;
+        vGrey = aGrey;
         vBrightness = focusBrightness(aAngle, uFocusAngle, uFadeDistance, uMinBrightness);
         gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
       }
@@ -132,11 +149,14 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       varying vec2 vUv;
       varying float vOpacity;
       varying float vBrightness;
+      varying float vGrey;
       void main() {
         vec4 texel = texture2D(map, vUv);
         float alpha = texel.a * vOpacity;
         if (alpha < 0.02) discard;
-        gl_FragColor = vec4(texel.rgb * vBrightness, alpha);
+        float luma = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 color = mix(texel.rgb, vec3(luma), vGrey) * mix(1.0, ${UNPLAYABLE_DIM.toFixed(2)}, vGrey);
+        gl_FragColor = vec4(color * vBrightness, alpha);
       }
     `,
     transparent: true,

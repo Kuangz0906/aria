@@ -7,6 +7,8 @@ import { createWallLabels } from './labels.ts';
 import { computeWallLayout } from './layout.ts';
 import type { WallLayout, WallTrack } from './layout.ts';
 import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.ts';
+import { pickInstance } from './pick.ts';
+import type { WallPick } from './pick.ts';
 import { coverSourceUrl, createCoverAtlas } from './texture.ts';
 import type { CoverAtlas } from './texture.ts';
 
@@ -16,6 +18,10 @@ export interface FocusInfo {
   index: number;
   title: string;
   artist: string;
+}
+
+export interface MountWallOptions {
+  onPick?: (pick: WallPick) => void;
 }
 
 export interface WallProbe {
@@ -121,7 +127,11 @@ function injectStyle(): HTMLStyleElement {
   return style;
 }
 
-export function mountWall(container: HTMLElement, initialTracks: readonly WallTrack[]): WallProbe {
+export function mountWall(
+  container: HTMLElement,
+  initialTracks: readonly WallTrack[],
+  options: MountWallOptions = {},
+): WallProbe {
   const mountStartedAt = performance.now();
   const style = injectStyle();
 
@@ -446,6 +456,11 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
       cards.ripple.center.copy(hits[0].point);
       cards.ripple.time.value = 0;
       probe.rippleTime = 0;
+      const pick = pickInstance(layout, hits[0].instanceId);
+      if (pick.kind === 'track') {
+        setFocusAt(pick.index);
+        options.onPick?.(pick);
+      }
     }
   }
 
