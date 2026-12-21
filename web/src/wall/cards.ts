@@ -5,8 +5,6 @@ import type { CoverAtlas } from './texture.ts';
 const CARD_DEPTH = 0.06;
 const COVER_DEPTH = CARD_DEPTH / 2 + 0.007;
 const NOTE_SIZE = 0.26;
-const TITLE_WIDTH = 512;
-const TITLE_ROW_HEIGHT = 64;
 
 function hashId(id: string): number {
   let value = 0;
@@ -53,42 +51,10 @@ function detailTexture(): THREE.CanvasTexture {
     context.beginPath();
     context.roundRect(5, 5, 118, 118, 12);
     context.stroke();
-    context.fillStyle = 'rgb(255 255 255 / 0.55)';
-    context.fillRect(96, 14, 18, 5);
-    const gradient = context.createLinearGradient(0, 64, 0, 123);
-    gradient.addColorStop(0, 'rgb(0 0 0 / 0)');
-    gradient.addColorStop(1, 'rgb(0 0 0 / 0.38)');
-    context.fillStyle = gradient;
-    context.fillRect(5, 64, 118, 59);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.needsUpdate = true;
   return texture;
-}
-
-function titleAtlas(titles: readonly string[]): { texture: THREE.CanvasTexture; rowOf: Map<string, number> } {
-  const canvas = document.createElement('canvas');
-  canvas.width = TITLE_WIDTH;
-  canvas.height = TITLE_ROW_HEIGHT * titles.length;
-  const context = canvas.getContext('2d');
-  const rowOf = new Map<string, number>();
-  if (context !== null) {
-    context.font = 'bold 28px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    for (let row = 0; row < titles.length; row += 1) {
-      rowOf.set(titles[row], row);
-      if (titles[row] === '') continue;
-      context.fillStyle = 'rgb(0 0 0 / 0.55)';
-      context.fillRect(0, row * TITLE_ROW_HEIGHT, TITLE_WIDTH, TITLE_ROW_HEIGHT);
-      context.fillStyle = '#f8fafc';
-      context.fillText(titles[row], TITLE_WIDTH / 2, row * TITLE_ROW_HEIGHT + TITLE_ROW_HEIGHT / 2);
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return { texture, rowOf };
 }
 
 function instanceMatrix(pose: WallPose, distance: number, heightOffset = 0): THREE.Matrix4 {
@@ -199,40 +165,6 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   });
   const notes = new THREE.InstancedMesh(noteGeometry, noteMaterial, layout.poses.length);
 
-  const titles = [
-    '',
-    ...new Set(layout.poses.map((pose) => pose.track?.title ?? '').filter((title) => title !== '')),
-  ];
-  const atlas = titleAtlas(titles);
-  const titleGeometry = new THREE.PlaneGeometry(layout.cardWidth * 0.9, 0.2);
-  const offsets = new Float32Array(layout.poses.length * 2);
-  const scales = new Float32Array(layout.poses.length * 2);
-  const titleMaterial = new THREE.ShaderMaterial({
-    uniforms: { map: { value: atlas.texture } },
-    vertexShader: `
-      attribute vec2 uvOffset;
-      attribute vec2 uvScale;
-      varying vec2 vUv;
-      void main() {
-        vUv = uvOffset + uv * uvScale;
-        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform sampler2D map;
-      varying vec2 vUv;
-      void main() {
-        vec4 texel = texture2D(map, vUv);
-        if (texel.a < 0.02) discard;
-        gl_FragColor = texel;
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-  });
-  const titlePlanes = new THREE.InstancedMesh(titleGeometry, titleMaterial, layout.poses.length);
-  const rowCount = Math.max(1, titles.length);
-
   for (let index = 0; index < layout.poses.length; index += 1) {
     const pose = layout.poses[index];
     cards.setMatrixAt(index, instanceMatrix(pose, 0));
@@ -242,30 +174,20 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     covers.setMatrixAt(index, instanceMatrix(pose, COVER_DEPTH));
     notes.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.01));
     notes.setColorAt(index, pose.fill ? new THREE.Color(0x3b4354) : new THREE.Color(0xf3f4f6));
-    titlePlanes.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.015, -layout.cardHeight * 0.32));
-    const row = atlas.rowOf.get(pose.track?.title ?? '') ?? 0;
-    offsets[index * 2] = 0;
-    offsets[index * 2 + 1] = row / rowCount;
-    scales[index * 2] = 1;
-    scales[index * 2 + 1] = 1 / rowCount;
   }
   cards.instanceMatrix.needsUpdate = true;
   details.instanceMatrix.needsUpdate = true;
   covers.instanceMatrix.needsUpdate = true;
   notes.instanceMatrix.needsUpdate = true;
-  titlePlanes.instanceMatrix.needsUpdate = true;
   if (cards.instanceColor !== null) cards.instanceColor.needsUpdate = true;
   if (details.instanceColor !== null) details.instanceColor.needsUpdate = true;
   if (notes.instanceColor !== null) notes.instanceColor.needsUpdate = true;
-  titleGeometry.setAttribute('uvOffset', new THREE.InstancedBufferAttribute(offsets, 2));
-  titleGeometry.setAttribute('uvScale', new THREE.InstancedBufferAttribute(scales, 2));
 
   const group = new THREE.Group();
   group.add(cards);
   group.add(details);
   group.add(covers);
   group.add(notes);
-  group.add(titlePlanes);
   return {
     group,
     mesh: cards,
@@ -291,9 +213,6 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       noteGeometry.dispose();
       noteMaterial.dispose();
       texture.dispose();
-      titleGeometry.dispose();
-      titleMaterial.dispose();
-      atlas.texture.dispose();
     },
   };
 }
