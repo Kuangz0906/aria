@@ -118,6 +118,45 @@ describe('openVault', () => {
     expect(reopened.getCredential(fixtureAccount.id)).toBe(updatedCredential);
   });
 
+  it('removes an account and its credential across reopen', async () => {
+    const dir = resolveVaultDir(tempRoot);
+    const secondAccount: Account = {
+      ...fixtureAccount,
+      id: 'netease:20002',
+      provider: 'netease',
+      nickname: '第二个账号',
+    };
+    const secondCredential = parseCredential('fake-cred:second-token');
+    const vault = await openVault({ dir });
+    await vault.save({ account: fixtureAccount, credential: fixtureCredential });
+    await vault.save({ account: secondAccount, credential: secondCredential });
+
+    await vault.remove(fixtureAccount.id);
+
+    expect(vault.listAccounts()).toEqual([secondAccount]);
+    expect(vault.getCredential(fixtureAccount.id)).toBeUndefined();
+    expect(vault.getCredential(secondAccount.id)).toBe(secondCredential);
+
+    const reopened = await openVault({ dir });
+    expect(reopened.listAccounts()).toEqual([secondAccount]);
+    expect(reopened.getCredential(fixtureAccount.id)).toBeUndefined();
+    expect(reopened.getCredential(secondAccount.id)).toBe(secondCredential);
+  });
+
+  it('resolves remove for an unknown id and leaves the others intact', async () => {
+    const dir = resolveVaultDir(tempRoot);
+    const vault = await openVault({ dir });
+    await vault.save({ account: fixtureAccount, credential: fixtureCredential });
+
+    await expect(vault.remove('qq:missing')).resolves.toBeUndefined();
+
+    expect(vault.listAccounts()).toEqual([fixtureAccount]);
+    expect(vault.getCredential(fixtureAccount.id)).toBe(fixtureCredential);
+    const reopened = await openVault({ dir });
+    expect(reopened.listAccounts()).toEqual([fixtureAccount]);
+    expect(reopened.getCredential(fixtureAccount.id)).toBe(fixtureCredential);
+  });
+
   it('serializes concurrent saves without losing entries', async () => {
     const dir = resolveVaultDir(tempRoot);
     const secondAccount: Account = {
@@ -277,6 +316,7 @@ describe('createBrokenVault', () => {
     expect(() => broken.listAccounts()).toThrow('vault offline');
     expect(() => broken.getCredential('qq:10001')).toThrow('vault offline');
     await expect(broken.save({ account: fixtureAccount, credential: fixtureCredential })).rejects.toBe(boom);
+    await expect(broken.remove(fixtureAccount.id)).rejects.toBe(boom);
   });
 });
 

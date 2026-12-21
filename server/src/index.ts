@@ -6,8 +6,10 @@ import type { Vault } from './auth/vault.ts';
 import { createBrokenVault, isVaultError, openVault, resolveVaultDir } from './auth/vault.ts';
 import { createAccountsRoute } from './http/accounts.ts';
 import { health } from './http/health.ts';
+import { createLoginRoute } from './http/login.ts';
 import { providers } from './http/providers.ts';
 import { defaultRegistry } from './providers/registry.ts';
+import { warmQqSidecar } from './providers/qq/index.ts';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.MFR_SERVER_PORT ?? 8787);
@@ -29,18 +31,43 @@ async function loadVault(): Promise<Vault> {
 }
 
 const vault = await loadVault();
+const devFakeLogin = process.env.MFR_DEV_FAKE_LOGIN === '1';
 
 const app = new Hono();
 app.route('/', health);
 app.route('/', providers);
+app.route('/', createLoginRoute({ vault, registry: defaultRegistry, devFakeLogin }));
 app.route(
   '/',
   createAccountsRoute({
     vault,
     registry: defaultRegistry,
-    devFakeLogin: process.env.MFR_DEV_FAKE_LOGIN === '1',
+    devFakeLogin,
   }),
 );
+
+const WARM_TIMEOUT_MS = 8_000;
+
+async function warmBeforeListen(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, WARM_TIMEOUT_MS);
+    timer.unref();
+  });
+  try {
+    await Promise.race([
+      warmQqSidecar().catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[qq] sidecar warm-up failed: ${message}`);
+      }),
+      timeout,
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+await warmBeforeListen();
 
 serve({ fetch: app.fetch, hostname: HOST, port: PORT }, (info) => {
   console.log(`MusicFlxRid server listening on http://${HOST}:${info.port}`);

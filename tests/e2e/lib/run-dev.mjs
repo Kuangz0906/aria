@@ -49,12 +49,14 @@ export async function waitForHttp(url, { deadline = Date.now() + READY_TIMEOUT_M
   return null;
 }
 
-export function startDev() {
+export function startDev(options = {}) {
+  const env = { ...process.env, ...(options.env ?? {}) };
   const child = spawn('npm run dev', {
     cwd: repoRoot,
     shell: true,
-    stdio: 'ignore',
+    stdio: options.stdio ?? 'ignore',
     windowsHide: true,
+    env,
   });
   const onExit = () => killTree(child);
   process.on('exit', onExit);

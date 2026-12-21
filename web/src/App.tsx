@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { fetchHealth } from './api/health.ts';
+import { useAccountsStore } from './state/accounts.ts';
+import { AccountEntry } from './ui/account/AccountEntry.tsx';
+import { BindModal } from './ui/account/BindModal.tsx';
 
 type Connection = 'connecting' | 'connected' | 'disconnected';
 
@@ -13,6 +16,11 @@ const RETRY_MS = 500;
 
 export function App() {
   const [connection, setConnection] = useState<Connection>('connecting');
+  const loadAccounts = useAccountsStore((state) => state.loadAccounts);
+
+  useEffect(() => {
+    void loadAccounts();
+  }, [loadAccounts]);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,10 +51,14 @@ export function App() {
       <div className="scene" aria-hidden="true" />
       <header className="topbar">
         <h1 className="brand">MusicFlxRid</h1>
-        <span id="server-status" role="status" className={`status status--${connection}`}>
-          {STATUS_TEXT[connection]}
-        </span>
+        <div className="topbar-actions">
+          <AccountEntry />
+          <span id="server-status" role="status" className={`status status--${connection}`}>
+            {STATUS_TEXT[connection]}
+          </span>
+        </div>
       </header>
+      <BindModal />
     </div>
   );
 }
