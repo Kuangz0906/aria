@@ -78,6 +78,7 @@ async function run() {
     angleFocusAligned: false,
     progressRole: null,
     progressLabel: null,
+    progressWhiteGlass: false,
     centreLuminance: null,
     flankLuminance: null,
     dimmingHolds: false,
@@ -134,6 +135,27 @@ async function run() {
     result.outlineVisible = await page.evaluate(() => globalThis.window.__wallProbe?.focusOutlined ?? false);
     result.progressRole = await page.locator('.focusbar__progress').getAttribute('role');
     result.progressLabel = await page.locator('.focusbar__progress').getAttribute('aria-label');
+    result.progressWhiteGlass = await page.evaluate(() => {
+      const panel = document.querySelector('.focusbar');
+      const bar = document.querySelector('.focusbar__progress');
+      const fill = document.querySelector('.focusbar__progress-fill');
+      if (!(panel instanceof HTMLElement) || !(bar instanceof HTMLElement) || !(fill instanceof HTMLElement)) {
+        return false;
+      }
+      const panelStyle = globalThis.getComputedStyle(panel);
+      const barStyle = globalThis.getComputedStyle(bar);
+      const fillStyle = globalThis.getComputedStyle(fill);
+      const whiteFill =
+        fillStyle.backgroundImage.includes('255, 255, 255') ||
+        fillStyle.backgroundColor.startsWith('rgb(255, 255, 255');
+      const glassTrack = barStyle.backgroundImage.includes('255, 255, 255');
+      return (
+        Number.parseFloat(barStyle.height) <= 2.5 &&
+        whiteFill &&
+        glassTrack &&
+        panelStyle.backdropFilter.includes('blur')
+      );
+    });
 
     result.centreLuminance = await regionLuminance(page, 0.42, 0.34, 0.16, 0.32);
     result.flankLuminance = await regionLuminance(page, 0.06, 0.34, 0.16, 0.32);
@@ -184,6 +206,7 @@ async function run() {
       result.outlineVisible &&
       result.progressRole === 'progressbar' &&
       result.progressLabel === '播放进度' &&
+      result.progressWhiteGlass &&
       result.dimmingHolds &&
       result.focusMoved &&
       result.angleFocusMoved &&
