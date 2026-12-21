@@ -29,8 +29,10 @@
 - 开发与实机验证：
   - `npm run dev`：同时起前端（Vite，`127.0.0.1:5173`）和本地服务（Hono，`127.0.0.1:8787`）。`/api` 由 Vite 代理到本地服务。
   - `node tools/validate/app-shell/verify.mjs`：起 dev、用真实浏览器读顶栏状态、查回环监听与遥测依赖。
-  - `.agents/skills/verify-musicflxrid/`：项目验证 skill。`node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot` 跑 boot 场景并写截图证据；`scripts/doctor.mjs` 查端口与 health。
+  - `.agents/skills/verify-musicflxrid/`：项目验证 skill。`node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot` 跑 boot 场景并写截图证据；`scripts/doctor.mjs` 查端口与 health；`scripts/vault-check.mjs` 在临时数据目录和 8797 端口上验证假登录、密文、重启与日志无明文。
   - `?probe=1` 输出帧时间 JSON；`node tests/e2e/boot.mjs`、`node tests/e2e/probe-overhead.mjs`、`node tests/e2e/build-time.mjs`。
+  - 数据目录默认 `data/`，可用 `MFR_DATA_DIR` 覆盖；凭证保险箱在 `data/vault/`（`vault.key` + `vault.bin`），已被 `.gitignore` 忽略。`MFR_DEV_FAKE_LOGIN=1` 才注册 `POST /api/dev/fake-login`。
+  - `npm run data:pull -- --from <另一份检出的路径>`：把那边 `data/` 经 staging 整目录替换到当前工作树。
 - M0 验证脚本：
   - `npm run m0:qq`：QQ 音乐五步链路（`--render-only` 可离线重出文档）。
   - `npm run m0:netease`：网易云五步链路（`--render-only --decision "<文字>"` 可离线把操作者决定写回文档）。

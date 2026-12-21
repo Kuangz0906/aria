@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10、S11、S12 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -315,16 +315,17 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S13 凭证保险箱 ★
 
-- [ ] 依赖：S12。分支 `s13/vault`，自 `main`。
-- [ ] 只改：`server/src/auth/vault.ts`、`server/tests/vault.test.ts`、`scripts/data-pull.ts`
-- [ ] 唯一改动：凭证以密文落盘，重启后能解回。机制用一次性原型比较 Windows DPAPI 与 AES-256-GCM，选一种并写明理由。
-- [ ] 可见结果：`data/vault/` 下是二进制密文。重启服务后 `GET /api/accounts` 仍读得到账号。
-- [ ] 单元：加解密往返。密文里搜不到明文凭证的任何片段。文件损坏时报错，不崩溃。
-- [ ] 实机：用假适配器走一次登录。停服，检查密文，重启，`/api/accounts` 仍有该账号。日志全文搜不到凭证明文。
-- [ ] 性能：指标是启动时读保险箱的耗时。探针是启动日志里的计时。基线是 S12，那时没有保险箱。失败线是大于 50 毫秒，它挡在 F8 的 1.5 秒恢复前面。
+- [x] 依赖：S12。分支 `s13/vault`，自 `main`。
+- [x] 只改：`server/src/auth/vault.ts`、`server/tests/vault.test.ts`、`scripts/data-pull.ts`
+- [x] 唯一改动：凭证以密文落盘，重启后能解回。机制用一次性原型比较 Windows DPAPI 与 AES-256-GCM，选一种并写明理由。
+- [x] 可见结果：`data/vault/` 下是二进制密文。重启服务后 `GET /api/accounts` 仍读得到账号。
+- [x] 单元：加解密往返。密文里搜不到明文凭证的任何片段。文件损坏时报错，不崩溃。
+- [x] 实机：用假适配器走一次登录。停服，检查密文，重启，`/api/accounts` 仍有该账号。日志全文搜不到凭证明文。
+- [x] 性能：指标是启动时读保险箱的耗时。探针是启动日志里的计时。基线是 S12，那时没有保险箱。失败线是大于 50 毫秒，它挡在 F8 的 1.5 秒恢复前面。
 - 附带：`npm run data:pull -- --from <另一份检出的路径>`，把那边的 `data/` 复制到当前工作树，让并行的工作树复用登录态。
 - 评审门：合并前用 `interrogate` 审一次设计。
 - pstack：architect、interrogate、prove-it-works。
+- 证据：提交 810a97f，interrogate 修复 1016ca0，合并 9fd7ea1；`npm run check` 退出 0（typecheck、lint、vitest 5 文件 46 个、Python 49、Node 28）。机制选型：AES-256-GCM（临时目录一次性原型：771 字节载荷加解密 p50 0.013ms、p95 0.05ms；Windows DPAPI 进程内 0.3–11ms，但 Node 无原生绑定，经 PowerShell 子进程桥接每次 449–1522ms，远超 50ms 失败线，且只限 Windows），密钥为 `data/vault/vault.key` 的 32 字节随机数，`vault.bin` 为 `MFRV`+版本+12 字节 IV+16 字节 tag+密文，头 5 字节作 AAD；权衡是密钥与密文同目录，能防明文落盘与随手拷贝，挡不住能同时读两文件的同用户攻击者。实机：默认 `data/vault/` 假登录后 `vault.bin` 248 字节（`MFRV` 开头）、`vault.key` 32 字节，重启后 `GET /api/accounts` 仍有 `qq:10001` 且开发登录路由 404，日志无明文；篡改一字节后重启 health 仍 200、accounts 返回 500 `vaultUnavailable`、日志 `[vault] failed to load: corrupt`；`vault-check.mjs` 退出 0（`ok:true`，`ciphertextLeaksPlaintext:false`，`logLeaksPlaintext:false`）。性能：`vault-check` 首启 10.2ms、重启 5.8ms（分支内另测 8.7/7.2ms），失败线 50ms。interrogate：三路对抗子代理（配置全为 `inherit-parent`，实际是同一模型三次独立运行，不是跨厂商评审）发现并修复两个根因——`save` 写盘失败仍改内存导致账号重启后消失（改为写盘成功后再提交内存并补回归测试）；`data:pull` 合并覆盖在源只有 `vault.key` 或源为空时破坏目标（改为 staging 目录整目录替换）。越界文件（不在原“只改”清单）：新增 `server/src/http/accounts.ts`，改 `server/src/index.ts`、`package.json`、`tsconfig.json`、`eslint.config.js`、`.gitignore` 和项目验证 skill（`scripts/vault-check.mjs`、`features/vault.md` 等）。偏差：`POST /api/dev/fake-login` 仅在 `MFR_DEV_FAKE_LOGIN=1` 时注册，供本切片实机验证，S21 由真实扫码登录取代；`data/vault` 在 `.gitignore` 中由 `data/` 覆盖。
 
 #### 平台与曲库
 
