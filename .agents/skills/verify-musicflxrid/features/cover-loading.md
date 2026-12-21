@@ -1,6 +1,6 @@
 # Cover loading
 
-With `?fixture=2000` the wall now shows real cover art on its cards. Each card starts as a platform-coloured placeholder with a note glyph; a cover that arrives fades in over 300 ms, and a cover that fails leaves the placeholder in place. The top-right accent bar and the bottom title strip were removed so the cover reads clean. Loads are queued by distance from the centre of the view, so the cards in front load first and the ring fills in as it turns. A local, no-cache passthrough route fetches remote cover bytes for the browser.
+With `?fixture=2000` the wall now shows real cover art on its cards, with no topbar across the top. Each card starts as a platform-coloured placeholder with a note glyph; a cover that arrives fades in over 300 ms, and a cover that fails leaves the placeholder in place. The top-right accent bar and the bottom title strip were removed so the cover reads clean. Loads are queued by distance from the centre of the view, so the cards in front load first and the ring fills in as it turns. A local, no-cache passthrough route fetches remote cover bytes for the browser.
 
 ## Sub-features
 

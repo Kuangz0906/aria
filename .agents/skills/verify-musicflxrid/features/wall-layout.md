@@ -13,7 +13,7 @@ With `?fixture=2000` the app fills the viewport with a closed cylindrical wall o
 
 ## How to get to it (user POV)
 
-- Open `http://127.0.0.1:5173/?fixture=2000`. The wall appears behind the topbar.
+- Open `http://127.0.0.1:5173/?fixture=2000`. The wall fills the screen with no topbar; the topbar still appears on the normal app view and all account and playlist paths.
 - Drag the `旋转墙面` slider at the bottom left to look around the full ring.
 - Add `&probe=1` to see the frame-rate overlay used by the measured run.
 
