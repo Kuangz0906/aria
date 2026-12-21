@@ -12,7 +12,8 @@ import {
 } from './material.ts';
 
 const CARD_DEPTH = 0.06;
-const COVER_DEPTH = CARD_DEPTH / 2 + 0.007;
+export const COVER_DEPTH = CARD_DEPTH / 2 + 0.007;
+const NOTE_DEPTH = CARD_DEPTH / 2 + 0.003;
 const NOTE_SIZE = 0.26;
 
 function hashId(id: string): number {
@@ -49,7 +50,7 @@ function noteTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function instanceMatrix(pose: WallPose, distance: number, heightOffset = 0, scale = 1): THREE.Matrix4 {
+export function instanceMatrix(pose: WallPose, distance: number, heightOffset = 0, scale = 1): THREE.Matrix4 {
   const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, pose.rotationY, 0));
   const position = new THREE.Vector3(
     pose.x - Math.sin(pose.angle) * distance,
@@ -158,13 +159,15 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     color: 0xffffff,
   });
   const notes = new THREE.InstancedMesh(noteGeometry, noteMaterial, layout.poses.length);
+  notes.renderOrder = 1;
+  covers.renderOrder = 2;
 
   for (let index = 0; index < layout.poses.length; index += 1) {
     const pose = layout.poses[index];
     cards.setMatrixAt(index, instanceMatrix(pose, 0));
     cards.setColorAt(index, poseColor(pose));
     covers.setMatrixAt(index, instanceMatrix(pose, COVER_DEPTH));
-    notes.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.01));
+    notes.setMatrixAt(index, instanceMatrix(pose, NOTE_DEPTH));
     notes.setColorAt(index, pose.fill ? new THREE.Color(0x3b4354) : new THREE.Color(0xf3f4f6));
   }
   cards.instanceMatrix.needsUpdate = true;
@@ -185,7 +188,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     const pose = layout.poses[index];
     cards.setMatrixAt(index, instanceMatrix(pose, distance, 0, scale));
     covers.setMatrixAt(index, instanceMatrix(pose, distance + COVER_DEPTH * scale, 0, scale));
-    notes.setMatrixAt(index, instanceMatrix(pose, distance + (CARD_DEPTH / 2 + 0.01) * scale, 0, scale));
+    notes.setMatrixAt(index, instanceMatrix(pose, distance + NOTE_DEPTH * scale, 0, scale));
   }
   function setFocus(index: number | null): void {
     if (focusIndex !== null && focusIndex !== index) setMatrixAt(focusIndex, 1, 0);

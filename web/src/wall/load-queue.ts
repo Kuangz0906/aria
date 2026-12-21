@@ -17,6 +17,7 @@ export interface QueueInput {
   failed: ReadonlySet<number>;
   limit: number;
   nearTierThreshold?: number;
+  maxDistance?: number;
 }
 
 const DEFAULT_NEAR_TIER_THRESHOLD = 0.5;
@@ -49,6 +50,7 @@ export function planCoverLoads(input: QueueInput): CoverRequest[] {
     const coverUrl = pose.track.coverUrl;
     if (coverUrl === '') continue;
     const distance = angularDistance(pose.angle, input.viewAngle);
+    if (input.maxDistance !== undefined && distance > input.maxDistance) continue;
     candidates.push({
       index: pose.index,
       coverUrl,

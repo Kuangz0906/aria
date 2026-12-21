@@ -25,6 +25,7 @@ export interface WallLayoutOptions {
   cardHeight?: number;
   gap?: number;
   rowGap?: number;
+  minimumColumns?: number;
 }
 
 export interface WallLayout {
@@ -53,7 +54,7 @@ export function computeWallLayout(tracks: readonly WallTrack[], options: WallLay
   const cardHeight = options.cardHeight ?? DEFAULTS.cardHeight;
   const gap = options.gap ?? DEFAULTS.gap;
   const rowGap = options.rowGap ?? DEFAULTS.rowGap;
-  const columns = Math.max(1, Math.ceil(tracks.length / rows));
+  const columns = Math.max(options.minimumColumns ?? 1, Math.max(1, Math.ceil(tracks.length / rows)));
   const radius = (columns * (cardWidth + gap)) / (2 * Math.PI);
   const angularStep = (2 * Math.PI) / columns;
   const poses: WallPose[] = [];

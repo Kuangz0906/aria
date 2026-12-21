@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { Playlist } from '../../../shared/src/domain.ts';
-import { fetchImportJob, fetchLibraryTotal, fetchPlaylists, startImport } from '../ui/playlist/api.ts';
+import { fetchWallLibrary } from '../wall/data.ts';
+import type { WallTrack } from '../wall/layout.ts';
+import { fetchImportJob, fetchPlaylists, startImport } from '../ui/playlist/api.ts';
 import type { ImportJob } from '../ui/playlist/api.ts';
 
 export type PlaylistCategory = 'created' | 'collected';
@@ -45,16 +47,20 @@ export interface LibraryStore {
   importing: boolean;
   importError: string | null;
   libraryTotal: number | null;
+  wallTracks: WallTrack[];
+  wallLoaded: boolean;
   openDrawer: () => Promise<void>;
   closeDrawer: () => void;
   togglePlaylist: (playlistId: string) => void;
   loadPlaylists: () => Promise<void>;
+  loadWall: () => Promise<void>;
   confirmImport: () => Promise<void>;
   refreshTotal: () => Promise<boolean>;
 }
 
 let loadSeq = 0;
 let importSeq = 0;
+let wallSeq = 0;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
 function clearPollTimer(): void {
@@ -85,17 +91,32 @@ function jobFailureMessage(job: ImportJob): string | null {
   return null;
 }
 
+function importProgressIncreased(previous: ImportJob | null, next: ImportJob): boolean {
+  return (
+    next.donePlaylists > (previous?.donePlaylists ?? 0) ||
+    next.importedTracks > (previous?.importedTracks ?? 0)
+  );
+}
+
 export const useLibraryStore = create<LibraryStore>()((set, get) => {
   const refreshTotal = async (): Promise<boolean> => {
+    const seq = ++wallSeq;
     for (let attempt = 0; attempt <= MAX_TOTAL_RETRIES; attempt += 1) {
-      const result = await fetchLibraryTotal();
+      const result = await fetchWallLibrary();
       if (result.ok) {
-        set({ libraryTotal: result.total });
+        if (seq === wallSeq) set({ wallTracks: result.tracks, libraryTotal: result.total, wallLoaded: true });
         return true;
       }
     }
-    set({ libraryTotal: null });
+    if (seq === wallSeq) set({ libraryTotal: null, wallLoaded: true });
     return false;
+  };
+
+  const refreshWallSilently = async (): Promise<void> => {
+    const seq = ++wallSeq;
+    const result = await fetchWallLibrary();
+    if (seq !== wallSeq || !result.ok) return;
+    set({ wallTracks: result.tracks, libraryTotal: result.total, wallLoaded: true });
   };
 
   const pollJob = async (jobId: string, seq: number, retries = 0): Promise<void> => {
@@ -115,8 +136,10 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
       return;
     }
     const job = result.job;
+    const previousJob = get().job;
     set({ job, importError: null });
     if (job.status === 'running') {
+      if (importProgressIncreased(previousJob, job)) void refreshWallSilently();
       pollTimer = setTimeout(() => {
         pollTimer = undefined;
         void pollJob(jobId, seq);
@@ -138,6 +161,8 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     importing: false,
     importError: null,
     libraryTotal: null,
+    wallTracks: [],
+    wallLoaded: false,
     openDrawer: async () => {
       set({ drawerOpen: true });
       await get().loadPlaylists();
@@ -158,24 +183,41 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     loadPlaylists: async () => {
       const seq = ++loadSeq;
       const importGeneration = importSeq;
+      const wallSnapshotSeq = ++wallSeq;
       set({ loading: true, loadError: null });
-      const [playlistsResult, totalResult] = await Promise.all([fetchPlaylists(), fetchLibraryTotal()]);
+      const [playlistsResult, wallResult] = await Promise.all([fetchPlaylists(), fetchWallLibrary()]);
       if (seq !== loadSeq) return;
       if (!playlistsResult.ok) {
-        set({ loading: false, loadError: LOAD_FAILED_MESSAGE });
+        set({ loading: false, loadError: LOAD_FAILED_MESSAGE, wallLoaded: true });
         return;
       }
-      set((state) => ({
+      if (importGeneration === importSeq && wallSnapshotSeq === wallSeq && wallResult.ok) {
+        set({
+          loading: false,
+          playlists: playlistsResult.playlists,
+          selectedIds: defaultSelectedIds(playlistsResult.playlists),
+          wallTracks: wallResult.tracks,
+          libraryTotal: wallResult.total,
+          wallLoaded: true,
+        });
+        return;
+      }
+      set({
         loading: false,
         playlists: playlistsResult.playlists,
         selectedIds: defaultSelectedIds(playlistsResult.playlists),
-        libraryTotal:
-          importGeneration === importSeq
-            ? totalResult.ok
-              ? totalResult.total
-              : state.libraryTotal
-            : state.libraryTotal,
-      }));
+        wallLoaded: true,
+      });
+    },
+    loadWall: async () => {
+      const seq = ++wallSeq;
+      const result = await fetchWallLibrary();
+      if (seq !== wallSeq) return;
+      if (result.ok) {
+        set({ wallTracks: result.tracks, libraryTotal: result.total, wallLoaded: true });
+        return;
+      }
+      set({ wallLoaded: true });
     },
     confirmImport: async () => {
       const state = get();

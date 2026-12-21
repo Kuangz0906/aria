@@ -55,7 +55,12 @@ beforeEach(async () => {
   vi.setSystemTime(1_000_000);
   installFetchStub();
   storeModule = await import('./accounts.ts');
-  storeModule.useAccountsStore.setState({ accounts: [], modalOpen: false, login: { phase: 'cancelled' } });
+  storeModule.useAccountsStore.setState({
+    accounts: [],
+    loaded: false,
+    modalOpen: false,
+    login: { phase: 'cancelled' },
+  });
 });
 
 afterEach(() => {
@@ -68,6 +73,24 @@ function store() {
 }
 
 describe('accounts store lifecycle', () => {
+  it('marks accounts loaded and stores the list after a successful load', async () => {
+    const loading = store().loadAccounts();
+    expect(store().loaded).toBe(false);
+    expect(calls[0]?.path).toBe('/api/accounts');
+    calls[0]?.respond({ accounts: [ACCOUNT] });
+    await loading;
+    expect(store().loaded).toBe(true);
+    expect(store().accounts).toEqual([ACCOUNT]);
+  });
+
+  it('still marks accounts loaded when the request fails', async () => {
+    const loading = store().loadAccounts();
+    calls[0]?.respond({ error: 'vaultUnavailable', message: 'vault unavailable' }, 500);
+    await loading;
+    expect(store().loaded).toBe(true);
+    expect(store().accounts).toEqual([]);
+  });
+
   it('auto-closes the modal after success even when openBind fires again', async () => {
     store().openBind();
     const started = store().selectProvider('qq');

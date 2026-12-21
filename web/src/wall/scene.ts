@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { createCards } from './cards.ts';
+import type { WallCards } from './cards.ts';
+import { minimumWallColumns } from './fill.ts';
 import { focusAngleOf } from './focus.ts';
+import { createWallLabels } from './labels.ts';
 import { computeWallLayout } from './layout.ts';
-import type { WallTrack } from './layout.ts';
+import type { WallLayout, WallTrack } from './layout.ts';
 import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.ts';
 import { coverSourceUrl, createCoverAtlas } from './texture.ts';
+import type { CoverAtlas } from './texture.ts';
 
 export const FOCUS_CHANGE_EVENT = 'wall:focuschange';
 
@@ -17,6 +21,9 @@ export interface FocusInfo {
 export interface WallProbe {
   buildMs: number;
   cardCount: number;
+  trackCount: number;
+  fillCount: number;
+  labelCount: number;
   angle: number;
   rippleTime: number;
   coverLoaded: number;
@@ -30,6 +37,7 @@ export interface WallProbe {
   focusAngle: number;
   focusOutlined: boolean;
   setAngle: (degrees: number) => void;
+  setTracks: (tracks: readonly WallTrack[]) => void;
   dispose: () => void;
 }
 
@@ -56,61 +64,66 @@ function injectStyle(): HTMLStyleElement {
       content: '';
       pointer-events: none;
     }
-    .wall-slider {
-      position: fixed;
-      bottom: 22px;
-      left: 22px;
-      z-index: 20;
-      width: 240px;
-      height: 3px;
-      margin: 0;
-      appearance: none;
-      background: rgb(226 232 240 / 0.16);
-      border: 1px solid rgb(226 232 240 / 0.12);
-      border-radius: 3px;
-      box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.04);
-      backdrop-filter: blur(4px);
-      cursor: pointer;
-      outline: none;
+    .wall-labels {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      overflow: hidden;
+      pointer-events: none;
     }
-    .wall-slider::-webkit-slider-thumb {
-      appearance: none;
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: rgb(241 245 249 / 0.72);
-      border: 1px solid rgb(255 255 255 / 0.55);
-      box-shadow: 0 0 8px rgb(226 232 240 / 0.35), inset 0 1px 1px rgb(255 255 255 / 0.7);
+    .wall-card-label {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 256px;
+      height: 256px;
+      overflow: hidden;
+      background: linear-gradient(to top, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.66) 16%, rgb(0 0 0 / 0.32) 34%, rgb(0 0 0 / 0.08) 48%, transparent 60%);
+      pointer-events: none;
+      transform-origin: 0 0;
+      backface-visibility: hidden;
+      will-change: transform, opacity;
     }
-    .wall-slider::-moz-range-thumb {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: rgb(241 245 249 / 0.72);
-      border: 1px solid rgb(255 255 255 / 0.55);
-      box-shadow: 0 0 8px rgb(226 232 240 / 0.35), inset 0 1px 1px rgb(255 255 255 / 0.7);
+    .wall-card-label__meta {
+      position: absolute;
+      right: 18px;
+      bottom: 16px;
+      left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
     }
-    .wall-slider:focus-visible {
-      outline: 2px solid rgb(241 245 249 / 0.6);
-      outline-offset: 4px;
+    .wall-card-label__title {
+      overflow: hidden;
+      color: #ffffff;
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: 0.015em;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 2px rgb(0 0 0 / 0.55), 0 6px 18px rgb(0 0 0 / 0.35);
+    }
+    .wall-card-label__artist {
+      overflow: hidden;
+      color: rgb(226 232 240 / 0.72);
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.35;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
     }
   `;
   document.head.appendChild(style);
   return style;
 }
 
-export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]): WallProbe {
-  const startedAt = performance.now();
+export function mountWall(container: HTMLElement, initialTracks: readonly WallTrack[]): WallProbe {
+  const mountStartedAt = performance.now();
   const style = injectStyle();
-  const slider = document.createElement('input');
-  slider.type = 'range';
-  slider.className = 'wall-slider';
-  slider.min = '0';
-  slider.max = '359';
-  slider.step = '1';
-  slider.value = '0';
-  slider.setAttribute('aria-label', '旋转墙面');
-  container.appendChild(slider);
 
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
@@ -119,27 +132,37 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   renderer.setSize(width, height);
   container.appendChild(renderer.domElement);
 
-  const layout = computeWallLayout(tracks);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x070910);
   scene.fog = new THREE.FogExp2(0x070910, 0.014);
   const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
-  camera.position.set(0, 0, -layout.radius + 3.2);
-  camera.lookAt(0, 0, -layout.radius);
-  camera.rotateX(-0.03);
+  const labels = createWallLabels(container);
 
-  const atlas = createCoverAtlas(layout.poses.length);
-  const cards = createCards(layout, atlas);
-  scene.add(cards.group);
-
-  const MAX_CONCURRENT = 4;
+  const MAX_CONCURRENT = 2;
+  const MAX_LOAD_HALF_COLUMNS = 20;
   const PUMP_ANGLE_STEP = (6 * Math.PI) / 180;
   const ATLAS_FLUSH_MS = 300;
-  const loaded = new Set<number>();
-  const failed = new Set<number>();
+
+  let layout!: WallLayout;
+  let atlas!: CoverAtlas;
+  let cards!: WallCards;
+  let hasWall = false;
+  let loaded = new Set<number>();
+  let failed = new Set<number>();
+  let inFlight = new Set<number>();
   const pendingImages = new Set<HTMLImageElement>();
   let pending = 0;
+  let generation = 0;
   let lastPumpAngle = Number.NaN;
+  let disposed = false;
+  let focusIndex = 0;
+  let maxFocusIndex = 0;
+  let trackCount = 0;
+  let frameHandle = 0;
+  let lastFrameAt = performance.now();
+  let lastAtlasFlushAt = 0;
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
 
   function countPlaceholders(): number {
     let count = 0;
@@ -153,18 +176,24 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     if (disposed) return;
     const available = MAX_CONCURRENT - pending;
     if (available <= 0) return;
+    const covered = inFlight.size === 0 ? loaded : new Set([...loaded, ...inFlight]);
     const requests = planCoverLoads({
       poses: layout.poses,
       viewAngle: viewAngleFromRotation(cards.group.rotation.y),
-      loaded,
+      loaded: covered,
       failed,
       limit: available,
+      maxDistance: layout.angularStep * MAX_LOAD_HALF_COLUMNS,
     });
     for (const request of requests) {
+      const requestGeneration = generation;
       const image = new Image();
+      inFlight.add(request.index);
       pending += 1;
       probe.coverQueue = pending;
       const finish = (): void => {
+        if (requestGeneration !== generation) return;
+        inFlight.delete(request.index);
         pending -= 1;
         probe.coverQueue = pending;
         pendingImages.delete(image);
@@ -172,9 +201,11 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
         image.onerror = null;
       };
       image.onload = (): void => {
+        if (requestGeneration !== generation) return;
         finish();
         if (disposed) return;
-        atlas.assign(request.index, image);
+        const evicted = atlas.assign(request.index, image);
+        if (evicted !== undefined) loaded.delete(evicted);
         loaded.add(request.index);
         probe.coverLoaded = loaded.size;
         probe.placeholderCount = countPlaceholders();
@@ -182,6 +213,7 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
         pump();
       };
       image.onerror = (): void => {
+        if (requestGeneration !== generation) return;
         finish();
         if (disposed) return;
         failed.add(request.index);
@@ -205,77 +237,12 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     }
   }
 
-  let frameHandle = 0;
-  let disposed = false;
-  let lastFrameAt = performance.now();
-  let lastAtlasFlushAt = 0;
-  const raycaster = new THREE.Raycaster();
-  const pointer = new THREE.Vector2();
-  const onSlider = (): void => {
-    probe.setAngle(Number(slider.value));
-  };
-  const onResize = (): void => {
-    const nextWidth = container.clientWidth || window.innerWidth;
-    const nextHeight = container.clientHeight || window.innerHeight;
-    renderer.setSize(nextWidth, nextHeight);
-    camera.aspect = nextWidth / nextHeight;
-    camera.updateProjectionMatrix();
-  };
-  const probe: WallProbe = {
-    buildMs: 0,
-    cardCount: layout.poses.length,
-    angle: 0,
-    rippleTime: 100,
-    coverLoaded: 0,
-    coverFailed: 0,
-    placeholderCount: layout.poses.length,
-    coverQueue: 0,
-    focusIndex: 0,
-    setFocus(index: number): void {
-      setFocusAt(index);
-    },
-    focusTitle: '',
-    focusArtist: '',
-    focusAngle: 0,
-    focusOutlined: false,
-    setAngle(degrees: number) {
-      const radians = (degrees * Math.PI) / 180;
-      cards.group.rotation.y = radians;
-      probe.angle = degrees;
-      slider.value = String(degrees);
-      pumpIfAngleChanged();
-      setFocusAt(nearestFocusIndex(radians), false);
-    },
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      cancelAnimationFrame(frameHandle);
-      for (const image of pendingImages) {
-        image.onload = null;
-        image.onerror = null;
-        image.src = '';
-      }
-      pendingImages.clear();
-      pending = 0;
-      probe.coverQueue = 0;
-      slider.removeEventListener('input', onSlider);
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('keydown', onKeyDown);
-      slider.remove();
-      atlas.dispose();
-      cards.dispose();
-      renderer.dispose();
-      renderer.domElement.remove();
-      style.remove();
-      if (window.__wallProbe === probe) delete window.__wallProbe;
-    },
-  };
-
-  let maxFocusIndex = 0;
-  for (const pose of layout.poses) {
-    if (!pose.fill && pose.track !== null) maxFocusIndex = pose.index;
+  function applyRotationToUi(radians: number): void {
+    const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
+    probe.angle = degrees;
+    pumpIfAngleChanged();
   }
+
   function nearestFocusIndex(angle: number): number {
     let nearest = 0;
     let best = Number.POSITIVE_INFINITY;
@@ -290,29 +257,37 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     }
     return nearest;
   }
-  let focusIndex = nearestFocusIndex(0);
 
-  function applyRotationToUi(radians: number): void {
-    const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
-    probe.angle = degrees;
-    slider.value = String(degrees);
-    pumpIfAngleChanged();
+  function updateLabels(): void {
+    if (disposed) return;
+    probe.labelCount = labels.update({
+      layout,
+      camera,
+      rotationY: cards.group.rotation.y,
+      focusIndex,
+    });
   }
 
   function setFocusAt(index: number, turn = true): void {
-    const next = Math.max(0, Math.min(maxFocusIndex, index));
+    const hasTracks = trackCount > 0;
+    const next = hasTracks ? Math.max(0, Math.min(maxFocusIndex, index)) : 0;
     focusIndex = next;
     const pose = layout.poses[next];
-    cards.setFocus(next);
-    if (turn) {
+    if (hasTracks && pose !== undefined && !pose.fill && pose.track !== null) {
+      cards.setFocus(next);
+    } else {
+      cards.setFocus(null);
+    }
+    if (turn && hasTracks && pose !== undefined) {
       cards.group.rotation.y = focusAngleOf(pose);
       applyRotationToUi(cards.group.rotation.y);
     }
     probe.focusIndex = next;
-    probe.focusTitle = pose.track?.title ?? '';
-    probe.focusArtist = pose.track?.artist ?? '';
-    probe.focusAngle = pose.angle;
+    probe.focusTitle = hasTracks ? (pose?.track?.title ?? '') : '';
+    probe.focusArtist = hasTracks ? (pose?.track?.artist ?? '') : '';
+    probe.focusAngle = pose?.angle ?? 0;
     probe.focusOutlined = cards.outlineVisible();
+    updateLabels();
     window.dispatchEvent(
       new CustomEvent<FocusInfo>(FOCUS_CHANGE_EVENT, {
         detail: { index: next, title: probe.focusTitle, artist: probe.focusArtist },
@@ -320,13 +295,146 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     );
   }
 
-  const onKeyDown = (event: KeyboardEvent): void => {
+  function rebuildTracks(nextTracks: readonly WallTrack[], initial: boolean): void {
+    if (disposed) return;
+    const startedAt = initial ? mountStartedAt : performance.now();
+    const preservedRotation = hasWall ? cards.group.rotation.y : 0;
+    const previousFocus = focusIndex;
+    const previousRippleTime = probe.rippleTime;
+
+    generation += 1;
+    for (const image of pendingImages) {
+      image.onload = null;
+      image.onerror = null;
+      image.src = '';
+    }
+    pendingImages.clear();
+    inFlight = new Set<number>();
+    pending = 0;
+    probe.coverQueue = 0;
+
+    if (hasWall) {
+      scene.remove(cards.group);
+      cards.dispose();
+      atlas.dispose();
+    }
+
+    trackCount = nextTracks.length;
+    layout = computeWallLayout(nextTracks, { minimumColumns: minimumWallColumns(nextTracks.length) });
+    atlas = createCoverAtlas(layout.poses.length);
+    cards = createCards(layout, atlas);
+    cards.ripple.time.value = previousRippleTime;
+    scene.add(cards.group);
+    hasWall = true;
+
+    loaded = new Set<number>();
+    failed = new Set<number>();
+    lastPumpAngle = Number.NaN;
+
+    camera.position.set(0, 0, -layout.radius + 3.2);
+    camera.lookAt(0, 0, -layout.radius);
+    camera.rotateX(-0.03);
+    camera.updateMatrixWorld();
+
+    cards.group.rotation.y = preservedRotation;
+    const degrees = ((Math.round((preservedRotation * 180) / Math.PI) % 360) + 360) % 360;
+    probe.angle = degrees;
+
+    probe.trackCount = trackCount;
+    probe.fillCount = layout.poses.length - trackCount;
+    probe.cardCount = layout.poses.length;
+    probe.coverLoaded = 0;
+    probe.coverFailed = 0;
+    probe.placeholderCount = layout.poses.length;
+
+    maxFocusIndex = Math.max(0, trackCount - 1);
+    focusIndex = initial ? nearestFocusIndex(preservedRotation) : Math.min(previousFocus, maxFocusIndex);
+    if (trackCount === 0) focusIndex = 0;
+    setFocusAt(focusIndex, false);
+    renderer.render(scene, camera);
+    updateLabels();
+    probe.buildMs = performance.now() - startedAt;
+    lastPumpAngle = cards.group.rotation.y;
+    pump();
+  }
+
+  const probe: WallProbe = {
+    buildMs: 0,
+    cardCount: 0,
+    trackCount: 0,
+    fillCount: 0,
+    labelCount: 0,
+    angle: 0,
+    rippleTime: 100,
+    coverLoaded: 0,
+    coverFailed: 0,
+    placeholderCount: 0,
+    coverQueue: 0,
+    focusIndex: 0,
+    setFocus(index: number): void {
+      setFocusAt(index);
+    },
+    focusTitle: '',
+    focusArtist: '',
+    focusAngle: 0,
+    focusOutlined: false,
+    setAngle(degrees: number) {
+      const radians = (degrees * Math.PI) / 180;
+      cards.group.rotation.y = radians;
+      probe.angle = degrees;
+      pumpIfAngleChanged();
+      setFocusAt(nearestFocusIndex(radians), false);
+    },
+    setTracks(tracks: readonly WallTrack[]): void {
+      rebuildTracks(tracks, false);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      cancelAnimationFrame(frameHandle);
+      generation += 1;
+      for (const image of pendingImages) {
+        image.onload = null;
+        image.onerror = null;
+        image.src = '';
+      }
+      pendingImages.clear();
+      inFlight = new Set<number>();
+      pending = 0;
+      probe.coverQueue = 0;
+      labels.dispose();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+      if (hasWall) {
+        scene.remove(cards.group);
+        atlas.dispose();
+        cards.dispose();
+      }
+      renderer.dispose();
+      renderer.domElement.remove();
+      style.remove();
+      if (window.__wallProbe === probe) delete window.__wallProbe;
+    },
+  };
+
+  function onResize(): void {
+    const nextWidth = container.clientWidth || window.innerWidth;
+    const nextHeight = container.clientHeight || window.innerHeight;
+    renderer.setSize(nextWidth, nextHeight);
+    camera.aspect = nextWidth / nextHeight;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    updateLabels();
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     setFocusAt(focusIndex + (event.key === 'ArrowRight' ? 1 : -1));
-  };
+  }
 
-  const onPointerDown = (event: PointerEvent): void => {
+  function onPointerDown(event: PointerEvent): void {
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -339,15 +447,12 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
       cards.ripple.time.value = 0;
       probe.rippleTime = 0;
     }
-  };
+  }
 
-  renderer.render(scene, camera);
-  probe.buildMs = performance.now() - startedAt;
-  slider.addEventListener('input', onSlider);
+  rebuildTracks(initialTracks, true);
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);
-  setFocusAt(focusIndex);
   const frame = (): void => {
     if (disposed) return;
     const now = performance.now();
@@ -357,6 +462,7 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     probe.rippleTime = cards.ripple.time.value;
     let opacityChanged = false;
     for (const index of loaded) {
+      if (atlas.uvScale[index * 2] === 0) continue;
       const value = atlas.opacity[index];
       if (value < 1) {
         atlas.opacity[index] = Math.min(1, value + deltaMs / 300);
@@ -373,6 +479,5 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   };
   frameHandle = requestAnimationFrame(frame);
   window.__wallProbe = probe;
-  pump();
   return probe;
 }

@@ -74,4 +74,18 @@ describe('computeWallLayout', () => {
     expect(layout.poses).toHaveLength(layout.rows);
     expect(layout.poses.every((pose) => pose.fill && pose.track === null)).toBe(true);
   });
+
+  it('honours a minimum column count for an empty decorative ring', () => {
+    const layout = computeWallLayout([], { minimumColumns: 24 });
+    expect(layout.columns).toBe(24);
+    expect(layout.poses).toHaveLength(120);
+    expect(layout.poses.every((pose) => pose.fill && pose.track === null)).toBe(true);
+  });
+
+  it('uses the minimum column count without shrinking larger layouts', () => {
+    const layout = computeWallLayout(tracks(121), { minimumColumns: 24 });
+    expect(layout.columns).toBe(25);
+    expect(layout.poses).toHaveLength(125);
+    expect(layout.poses.filter((pose) => pose.fill)).toHaveLength(4);
+  });
 });

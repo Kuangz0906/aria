@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Playlist } from '../../../shared/src/domain.ts';
+import type { LibraryTrack, Playlist } from '../../../shared/src/domain.ts';
 import type { ImportJob } from '../ui/playlist/api.ts';
 import { classifyPlaylist, defaultSelectedIds, importProgressPercent } from './library.ts';
 
@@ -129,8 +129,29 @@ const PLAYLISTS: Playlist[] = [
   makePlaylist('qq:pl-3', '跑步', 'collected:3'),
 ];
 
+function makeTrack(index: number): LibraryTrack {
+  return {
+    id: `qq:track:${index}`,
+    provider: 'qq',
+    remoteId: String(index),
+    name: `歌曲 ${index}`,
+    artists: [`歌手 ${index}`],
+    album: `专辑 ${index}`,
+    coverUrl: `https://fake.invalid/${index}.jpg`,
+    durationMs: 180_000,
+    playable: true,
+    playlistIds: ['qq:pl-1'],
+    order: index,
+    playlistOrders: { 'qq:pl-1': index },
+  };
+}
+
 function libraryBody(trackCount: number) {
-  return { playlists: [], tracks: Array.from({ length: trackCount }, () => null), updatedAt: 1 };
+  return {
+    playlists: [],
+    tracks: Array.from({ length: trackCount }, (_, index) => makeTrack(index)),
+    updatedAt: 1,
+  };
 }
 
 type StoreModule = typeof import('./library.ts');
@@ -152,6 +173,8 @@ beforeEach(async () => {
     importing: false,
     importError: null,
     libraryTotal: null,
+    wallTracks: [],
+    wallLoaded: false,
   });
 });
 
@@ -188,6 +211,7 @@ describe('library store', () => {
     expect(store().playlists).toHaveLength(3);
     expect(store().selectedIds).toEqual(['qq:pl-2']);
     expect(store().libraryTotal).toBe(5);
+    expect(store().wallTracks).toHaveLength(5);
   });
 
   it('shows a load error and recovers on retry', async () => {
@@ -454,5 +478,132 @@ describe('library store', () => {
     reloadTotal?.respond(libraryBody(0));
     await reloading;
     expect(store().libraryTotal).toBe(42);
+    expect(store().wallTracks).toHaveLength(42);
+  });
+
+  it('loads the wall snapshot and marks it loaded', async () => {
+    const loading = store().loadWall();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.path).toBe('/api/library');
+    expect(store().wallLoaded).toBe(false);
+    calls[0]?.respond(libraryBody(3));
+    await loading;
+    expect(store().wallLoaded).toBe(true);
+    expect(store().wallTracks).toHaveLength(3);
+    expect(store().wallTracks[0]?.title).toBe('歌曲 0');
+    expect(store().libraryTotal).toBe(3);
+  });
+
+  it('keeps the previous wall tracks and marks loaded when loadWall fails', async () => {
+    const loading = store().loadWall();
+    calls[0]?.respond(libraryBody(2));
+    await loading;
+    const previous = store().wallTracks;
+
+    const failing = store().loadWall();
+    calls[1]?.fail();
+    await failing;
+    expect(store().wallLoaded).toBe(true);
+    expect(store().wallTracks).toBe(previous);
+    expect(store().libraryTotal).toBe(2);
+  });
+
+  it('updates the wall tracks when refreshTotal succeeds', async () => {
+    const refreshing = store().refreshTotal();
+    expect(calls[0]?.path).toBe('/api/library');
+    calls[0]?.respond(libraryBody(4));
+    expect(await refreshing).toBe(true);
+    expect(store().wallTracks).toHaveLength(4);
+    expect(store().libraryTotal).toBe(4);
+  });
+
+  it('refreshes the wall in the background while an import is running', async () => {
+    await openWithPlaylists(PLAYLISTS, 0);
+    const confirming = store().confirmImport();
+    await flush();
+    calls.at(-1)?.respond({ jobId: 'job-grow' }, 202);
+    await flush();
+    const poll = calls.at(-1);
+    expect(poll?.path).toBe('/api/library/import/job-grow');
+    poll?.respond(
+      makeJob({ jobId: 'job-grow', status: 'running', totalPlaylists: 2, donePlaylists: 1, importedTracks: 21 }),
+    );
+    await flush();
+    await confirming;
+
+    const background = calls.at(-1);
+    expect(background?.path).toBe('/api/library');
+    expect(store().importing).toBe(true);
+    expect(store().importError).toBeNull();
+    expect(store().job?.donePlaylists).toBe(1);
+
+    background?.respond(libraryBody(21));
+    await flush();
+    expect(store().wallTracks).toHaveLength(21);
+    expect(store().libraryTotal).toBe(21);
+    expect(store().importing).toBe(true);
+    expect(store().importError).toBeNull();
+    expect(store().job?.status).toBe('running');
+
+    vi.advanceTimersByTime(500);
+    await flush();
+    const nextPoll = calls.at(-1);
+    expect(nextPoll?.path).toBe('/api/library/import/job-grow');
+    const callCount = calls.length;
+    nextPoll?.respond(
+      makeJob({ jobId: 'job-grow', status: 'running', totalPlaylists: 2, donePlaylists: 1, importedTracks: 21 }),
+    );
+    await flush();
+    expect(calls).toHaveLength(callCount);
+    expect(store().job?.status).toBe('running');
+  });
+
+  it('ignores a failed background wall refresh during import', async () => {
+    await openWithPlaylists(PLAYLISTS, 0);
+    const confirming = store().confirmImport();
+    await flush();
+    calls.at(-1)?.respond({ jobId: 'job-bg-fail' }, 202);
+    await flush();
+    calls.at(-1)?.respond(
+      makeJob({ jobId: 'job-bg-fail', status: 'running', totalPlaylists: 1, donePlaylists: 0, importedTracks: 0 }),
+    );
+    await flush();
+    await confirming;
+
+    vi.advanceTimersByTime(500);
+    await flush();
+    calls.at(-1)?.respond(
+      makeJob({ jobId: 'job-bg-fail', status: 'running', totalPlaylists: 2, donePlaylists: 1, importedTracks: 21 }),
+    );
+    await flush();
+    const background = calls.at(-1);
+    expect(background?.path).toBe('/api/library');
+    background?.fail();
+    await flush();
+
+    expect(store().importError).toBeNull();
+    expect(store().importing).toBe(true);
+    expect(store().job?.status).toBe('running');
+
+    vi.advanceTimersByTime(500);
+    await flush();
+    expect(calls.at(-1)?.path).toBe('/api/library/import/job-bg-fail');
+  });
+
+  it('keeps the newest wall snapshot when an older request resolves later', async () => {
+    const slow = store().loadWall();
+    const fast = store().loadWall();
+    expect(calls).toHaveLength(2);
+    calls[1]?.respond(libraryBody(3));
+    await fast;
+    expect(store().wallLoaded).toBe(true);
+    expect(store().wallTracks).toHaveLength(3);
+    expect(store().libraryTotal).toBe(3);
+
+    calls[0]?.respond(libraryBody(1));
+    await slow;
+    expect(store().wallLoaded).toBe(true);
+    expect(store().wallTracks).toHaveLength(3);
+    expect(store().libraryTotal).toBe(3);
   });
 });
