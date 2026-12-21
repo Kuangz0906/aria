@@ -40,23 +40,6 @@ function noteTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function detailTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const context = canvas.getContext('2d');
-  if (context !== null) {
-    context.strokeStyle = 'rgb(255 255 255 / 0.34)';
-    context.lineWidth = 3;
-    context.beginPath();
-    context.roundRect(5, 5, 118, 118, 12);
-    context.stroke();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.needsUpdate = true;
-  return texture;
-}
-
 function instanceMatrix(pose: WallPose, distance: number, heightOffset = 0): THREE.Matrix4 {
   const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, pose.rotationY, 0));
   const position = new THREE.Vector3(
@@ -107,16 +90,6 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       );
   };
   const cards = new THREE.InstancedMesh(geometry, material, layout.poses.length);
-
-  const detailMap = detailTexture();
-  const detailGeometry = new THREE.PlaneGeometry(layout.cardWidth * 0.98, layout.cardHeight * 0.98);
-  const detailMaterial = new THREE.MeshBasicMaterial({
-    map: detailMap,
-    transparent: true,
-    depthWrite: false,
-    color: 0xffffff,
-  });
-  const details = new THREE.InstancedMesh(detailGeometry, detailMaterial, layout.poses.length);
 
   const coverGeometry = new THREE.PlaneGeometry(layout.cardWidth * 0.98, layout.cardHeight * 0.98);
   const coverMaterial = new THREE.ShaderMaterial({
@@ -169,23 +142,18 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     const pose = layout.poses[index];
     cards.setMatrixAt(index, instanceMatrix(pose, 0));
     cards.setColorAt(index, poseColor(pose));
-    details.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.005));
-    details.setColorAt(index, new THREE.Color(0xd7e2e8));
     covers.setMatrixAt(index, instanceMatrix(pose, COVER_DEPTH));
     notes.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.01));
     notes.setColorAt(index, pose.fill ? new THREE.Color(0x3b4354) : new THREE.Color(0xf3f4f6));
   }
   cards.instanceMatrix.needsUpdate = true;
-  details.instanceMatrix.needsUpdate = true;
   covers.instanceMatrix.needsUpdate = true;
   notes.instanceMatrix.needsUpdate = true;
   if (cards.instanceColor !== null) cards.instanceColor.needsUpdate = true;
-  if (details.instanceColor !== null) details.instanceColor.needsUpdate = true;
   if (notes.instanceColor !== null) notes.instanceColor.needsUpdate = true;
 
   const group = new THREE.Group();
   group.add(cards);
-  group.add(details);
   group.add(covers);
   group.add(notes);
   return {
@@ -205,9 +173,6 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     dispose() {
       geometry.dispose();
       material.dispose();
-      detailGeometry.dispose();
-      detailMaterial.dispose();
-      detailMap.dispose();
       coverGeometry.dispose();
       coverMaterial.dispose();
       noteGeometry.dispose();
