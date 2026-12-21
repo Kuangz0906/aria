@@ -9,12 +9,15 @@ const COLLECTED_PREFIX = 'collected:';
 const FAVORITE_KEYWORDS = ['我喜欢', '红心'];
 
 export const IMPORT_POLL_INTERVAL_MS = 500;
+const MAX_POLL_RETRIES = 2;
+const MAX_TOTAL_RETRIES = 2;
 
 const LOAD_FAILED_MESSAGE = '歌单加载失败，请稍后重试';
 const NOT_LOGGED_IN_MESSAGE = '请先绑定账号后再导入';
 const NETWORK_FAILED_MESSAGE = '网络异常，请检查网络后重试';
 const IMPORT_FAILED_MESSAGE = '导入失败，请稍后重试';
 const PARTIAL_FAILED_MESSAGE = '部分歌单导入失败';
+const TOTAL_REFRESH_FAILED_MESSAGE = '曲库总数刷新失败，请稍后重试';
 
 export function classifyPlaylist(playlist: Playlist): PlaylistCategory {
   return playlist.remoteId.startsWith(COLLECTED_PREFIX) ? 'collected' : 'created';
@@ -47,7 +50,7 @@ export interface LibraryStore {
   togglePlaylist: (playlistId: string) => void;
   loadPlaylists: () => Promise<void>;
   confirmImport: () => Promise<void>;
-  refreshTotal: () => Promise<void>;
+  refreshTotal: () => Promise<boolean>;
 }
 
 let loadSeq = 0;
@@ -83,21 +86,36 @@ function jobFailureMessage(job: ImportJob): string | null {
 }
 
 export const useLibraryStore = create<LibraryStore>()((set, get) => {
-  const refreshTotal = async (): Promise<void> => {
-    const result = await fetchLibraryTotal();
-    if (result.ok) set({ libraryTotal: result.total });
+  const refreshTotal = async (): Promise<boolean> => {
+    for (let attempt = 0; attempt <= MAX_TOTAL_RETRIES; attempt += 1) {
+      const result = await fetchLibraryTotal();
+      if (result.ok) {
+        set({ libraryTotal: result.total });
+        return true;
+      }
+    }
+    set({ libraryTotal: null });
+    return false;
   };
 
-  const pollJob = async (jobId: string, seq: number): Promise<void> => {
+  const pollJob = async (jobId: string, seq: number, retries = 0): Promise<void> => {
     if (seq !== importSeq) return;
     const result = await fetchImportJob(jobId);
     if (seq !== importSeq) return;
     if (!result.ok) {
+      if (result.reason === 'network' && retries < MAX_POLL_RETRIES) {
+        set({ importError: NETWORK_FAILED_MESSAGE });
+        pollTimer = setTimeout(() => {
+          pollTimer = undefined;
+          void pollJob(jobId, seq, retries + 1);
+        }, IMPORT_POLL_INTERVAL_MS);
+        return;
+      }
       set({ importing: false, importError: confirmErrorMessage(result.reason) });
       return;
     }
     const job = result.job;
-    set({ job });
+    set({ job, importError: null });
     if (job.status === 'running') {
       pollTimer = setTimeout(() => {
         pollTimer = undefined;
@@ -105,9 +123,9 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
       }, IMPORT_POLL_INTERVAL_MS);
       return;
     }
-    await refreshTotal();
+    const totalRefreshed = await refreshTotal();
     if (seq !== importSeq) return;
-    set({ importing: false, importError: jobFailureMessage(job) });
+    set({ importing: false, importError: totalRefreshed ? jobFailureMessage(job) : TOTAL_REFRESH_FAILED_MESSAGE });
   };
 
   return {
@@ -139,6 +157,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     },
     loadPlaylists: async () => {
       const seq = ++loadSeq;
+      const importGeneration = importSeq;
       set({ loading: true, loadError: null });
       const [playlistsResult, totalResult] = await Promise.all([fetchPlaylists(), fetchLibraryTotal()]);
       if (seq !== loadSeq) return;
@@ -150,7 +169,12 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
         loading: false,
         playlists: playlistsResult.playlists,
         selectedIds: defaultSelectedIds(playlistsResult.playlists),
-        libraryTotal: totalResult.ok ? totalResult.total : state.libraryTotal,
+        libraryTotal:
+          importGeneration === importSeq
+            ? totalResult.ok
+              ? totalResult.total
+              : state.libraryTotal
+            : state.libraryTotal,
       }));
     },
     confirmImport: async () => {
@@ -180,8 +204,6 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
       });
       await pollJob(result.jobId, seq);
     },
-    refreshTotal: async () => {
-      await refreshTotal();
-    },
+    refreshTotal: async () => await refreshTotal(),
   };
 });

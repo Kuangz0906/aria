@@ -382,4 +382,77 @@ describe('library store', () => {
     expect(store().importError).toBeNull();
     expect(store().libraryTotal).toBe(3);
   });
+
+  it('retries a transient poll failure and finishes the job', async () => {
+    await openWithPlaylists(PLAYLISTS);
+    const confirming = store().confirmImport();
+    await flush();
+    calls.at(-1)?.respond({ jobId: 'job-5' }, 202);
+    await flush();
+    calls.at(-1)?.fail();
+    await flush();
+    expect(store().importing).toBe(true);
+    expect(store().importError).toBe('网络异常，请检查网络后重试');
+
+    vi.advanceTimersByTime(500);
+    await flush();
+    const retryPoll = calls.at(-1);
+    expect(retryPoll?.path).toBe('/api/library/import/job-5');
+    retryPoll?.respond(
+      makeJob({ jobId: 'job-5', status: 'done', totalPlaylists: 1, donePlaylists: 1, importedTracks: 21, finishedAt: 2_000 }),
+    );
+    await flush();
+    calls.at(-1)?.respond(libraryBody(21));
+    await flush();
+    await confirming;
+    expect(store().importing).toBe(false);
+    expect(store().importError).toBeNull();
+    expect(store().libraryTotal).toBe(21);
+  });
+
+  it('retries a failed total refresh and reports it when it stays unavailable', async () => {
+    await openWithPlaylists(PLAYLISTS);
+    const confirming = store().confirmImport();
+    await flush();
+    calls.at(-1)?.respond({ jobId: 'job-6' }, 202);
+    await flush();
+    calls.at(-1)?.respond(
+      makeJob({ jobId: 'job-6', status: 'done', totalPlaylists: 1, donePlaylists: 1, importedTracks: 21, finishedAt: 2_000 }),
+    );
+    await flush();
+    calls.at(-1)?.respond({ error: 'libraryUnavailable' }, 500);
+    await flush();
+    const retryRefresh = calls.at(-1);
+    expect(retryRefresh?.path).toBe('/api/library');
+    retryRefresh?.respond(libraryBody(21));
+    await confirming;
+    expect(store().importError).toBeNull();
+    expect(store().libraryTotal).toBe(21);
+  });
+
+  it('keeps a fresh total when a slow reload started before the import finished', async () => {
+    await openWithPlaylists(PLAYLISTS);
+    const reloading = store().loadPlaylists();
+    const reloadPlaylists = calls.at(-2);
+    const reloadTotal = calls.at(-1);
+    expect(reloadPlaylists?.path).toBe('/api/playlists');
+    expect(reloadTotal?.path).toBe('/api/library');
+
+    const confirming = store().confirmImport();
+    await flush();
+    calls.at(-1)?.respond({ jobId: 'job-7' }, 202);
+    await flush();
+    calls.at(-1)?.respond(
+      makeJob({ jobId: 'job-7', status: 'done', totalPlaylists: 1, donePlaylists: 1, importedTracks: 42, finishedAt: 2_000 }),
+    );
+    await flush();
+    calls.at(-1)?.respond(libraryBody(42));
+    await confirming;
+    expect(store().libraryTotal).toBe(42);
+
+    reloadPlaylists?.respond({ playlists: PLAYLISTS });
+    reloadTotal?.respond(libraryBody(0));
+    await reloading;
+    expect(store().libraryTotal).toBe(42);
+  });
 });

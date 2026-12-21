@@ -94,7 +94,7 @@ export function PlaylistDrawer() {
   useEffect(() => {
     if (!drawerOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') closeDrawer();
+      if (event.key === 'Escape' && document.querySelector('.bind-modal') === null) closeDrawer();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -104,7 +104,7 @@ export function PlaylistDrawer() {
 
   const grouped = groupPlaylists(playlists);
   const percent = importProgressPercent(job);
-  const confirmDisabled = selectedIds.length === 0 || loading || importing;
+  const confirmDisabled = selectedIds.length === 0 || loading || importing || loadError !== null;
 
   return (
     <aside className="playlist-drawer" role="dialog" aria-label="歌单导入">
