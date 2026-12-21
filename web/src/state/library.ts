@@ -104,11 +104,11 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     for (let attempt = 0; attempt <= MAX_TOTAL_RETRIES; attempt += 1) {
       const result = await fetchWallLibrary();
       if (result.ok) {
-        if (seq === wallSeq) set({ wallTracks: result.tracks, libraryTotal: result.total });
+        if (seq === wallSeq) set({ wallTracks: result.tracks, libraryTotal: result.total, wallLoaded: true });
         return true;
       }
     }
-    if (seq === wallSeq) set({ libraryTotal: null });
+    if (seq === wallSeq) set({ libraryTotal: null, wallLoaded: true });
     return false;
   };
 
@@ -116,7 +116,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     const seq = ++wallSeq;
     const result = await fetchWallLibrary();
     if (seq !== wallSeq || !result.ok) return;
-    set({ wallTracks: result.tracks, libraryTotal: result.total });
+    set({ wallTracks: result.tracks, libraryTotal: result.total, wallLoaded: true });
   };
 
   const pollJob = async (jobId: string, seq: number, retries = 0): Promise<void> => {
@@ -188,7 +188,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
       const [playlistsResult, wallResult] = await Promise.all([fetchPlaylists(), fetchWallLibrary()]);
       if (seq !== loadSeq) return;
       if (!playlistsResult.ok) {
-        set({ loading: false, loadError: LOAD_FAILED_MESSAGE });
+        set({ loading: false, loadError: LOAD_FAILED_MESSAGE, wallLoaded: true });
         return;
       }
       if (importGeneration === importSeq && wallSnapshotSeq === wallSeq && wallResult.ok) {
@@ -198,6 +198,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
           selectedIds: defaultSelectedIds(playlistsResult.playlists),
           wallTracks: wallResult.tracks,
           libraryTotal: wallResult.total,
+          wallLoaded: true,
         });
         return;
       }
@@ -205,6 +206,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
         loading: false,
         playlists: playlistsResult.playlists,
         selectedIds: defaultSelectedIds(playlistsResult.playlists),
+        wallLoaded: true,
       });
     },
     loadWall: async () => {
