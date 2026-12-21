@@ -29,8 +29,9 @@
 - 开发与实机验证：
   - `npm run dev`：同时起前端（Vite，`127.0.0.1:5173`）和本地服务（Hono，`127.0.0.1:8787`）。`/api` 由 Vite 代理到本地服务。
   - `node tools/validate/app-shell/verify.mjs`：起 dev、用真实浏览器读顶栏状态、查回环监听与遥测依赖。
-  - `.agents/skills/verify-musicflxrid/`：项目验证 skill。`node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot` 跑 boot 场景并写截图证据；`scripts/doctor.mjs` 查端口与 health；`scripts/vault-check.mjs` 在临时数据目录和 8797 端口上验证假登录、密文、重启与日志无明文。
+  - `.agents/skills/verify-musicflxrid/`：项目验证 skill。`node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot` 跑 boot 场景并写截图证据；`scripts/doctor.mjs` 查端口与 health；`scripts/vault-check.mjs` 在临时数据目录和 8797 端口上验证假登录、密文、重启与日志无明文；`scripts/qq-check.mjs` 在 8798 端口起服务并拉起真实 QQ 侧车，验证 token 401、仅回环、`/api/providers` 含 `qq`、`/api/accounts` 200。
   - `?probe=1` 输出帧时间 JSON；`node tests/e2e/boot.mjs`、`node tests/e2e/probe-overhead.mjs`、`node tests/e2e/build-time.mjs`。
+  - QQ 适配器：`server/src/providers/qq/**` 通过回环 HTTP 调 `qq-bridge/src/mfr_qq_sidecar.py`（FastAPI，`X-MFR-Token` 鉴权，懒启动，默认 250ms 节流）。`npm run bench:qq` 对录制应答跑 p95；`npm run test:qq-real` 需要操作者手机 QQ 扫码，跑真实平台契约（凭证只在内存）。录制夹具在 `server/src/providers/qq/fixtures/recorded.json`，由 `uv run --project qq-bridge python qq-bridge/src/record_qq_fixtures.py` 重新生成。
   - 数据目录默认 `data/`，可用 `MFR_DATA_DIR` 覆盖；凭证保险箱在 `data/vault/`（`vault.key` + `vault.bin`），已被 `.gitignore` 忽略。`MFR_DEV_FAKE_LOGIN=1` 才注册 `POST /api/dev/fake-login`。
   - `npm run data:pull -- --from <另一份检出的路径>`：把那边 `data/` 经 staging 整目录替换到当前工作树。
 - M0 验证脚本：

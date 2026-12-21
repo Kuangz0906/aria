@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13、S20 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -331,13 +331,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S20 QQ 音乐适配器 ★
 
-- [ ] 依赖：S12、S02。分支 `s20/qq-adapter`，自 `main`。实机框需要操作者扫码。
-- [ ] 只改：`server/src/providers/qq/**`、`qq-bridge/src/**`
-- [ ] 唯一改动：QQ 适配器实现契约。Node 经回环 HTTP 调 Python 侧车。侧车是独立进程，用来隔离 GPL。适配器内加请求节流。
-- [ ] 可见结果：`/api/providers` 里出现 `qq`。
-- [ ] 单元：契约测试对着录制的侧车应答跑。
-- [ ] 实机：真实平台模式下跑完整套契约测试。
-- [ ] 性能：指标是各接口的 p95 延迟。探针是契约套件的计时。基线是 S02 各步的耗时。失败线是比基线慢一倍以上，那说明侧车协议有问题。
+- [x] 依赖：S12、S02。分支 `s20/qq-adapter`，自 `main`。实机框需要操作者扫码。
+- [x] 只改：`server/src/providers/qq/**`、`qq-bridge/src/**`
+- [x] 唯一改动：QQ 适配器实现契约。Node 经回环 HTTP 调 Python 侧车。侧车是独立进程，用来隔离 GPL。适配器内加请求节流。
+- [x] 可见结果：`/api/providers` 里出现 `qq`。
+- [x] 单元：契约测试对着录制的侧车应答跑。
+- [x] 实机：真实平台模式下跑完整套契约测试。
+- [x] 性能：指标是各接口的 p95 延迟。探针是契约套件的计时。基线是 S02 各步的耗时。失败线是比基线慢一倍以上，那说明侧车协议有问题。
+- 证据（2026-12-21）：提交 `f8b3c0b`、`af43903`、`2f55934`，合并 `ba61229`、`d75de81`。越界文件：`server/src/providers/registry.ts`（注册 qq）、`package.json`（`test:qq-real`、`bench:qq`）、`qq-bridge/tests/test_qq_sidecar.py`、`qq-bridge/src/record_qq_fixtures.py`、`server/src/providers/qq/fixtures/**`、verify skill（`qq-check.mjs`、`features/qq-adapter.md`、`SKILL.md`、`features/README.md`）；与 `server/src/providers/qq/**` 同属适配器范围，如实记录。单元：`npm run check` 退出 0（vitest 82 通过 / 10 跳过，Python 82，Node 28）；录制夹具 2026-12-21 由真实侧车录制后脱敏，10 个契约用例全过。实机：操作者扫码 `npm run test:qq-real`，登录 waiting→scanned→confirmed，9/10 通过；唯一失败是曲目列表标 `playable: false` 的曲目仍取到流地址，根因是列表规则要求 `status == 0` 且有音频文件而取流只查了文件，抽 `is_playable` 共用后真实侧车探针返回 422 `unplayable`、可播曲目返回 200 lossless，用 M0 凭证复跑完整真实契约 10/10 通过（51.4s）；`curl /api/providers` 返回 `{"providers":["fake","qq"]}`；`qq-check.mjs` ok:true，侧车仅回环、无 token 返回 401。性能：`bench:qq` 适配器开销 p95 各接口 < 0.05ms；真实平台单次调用 profile 1013ms、playlists 563–649ms（基线 319ms）、tracks 562 首 6 页 3137ms（折合每页 523ms，基线 300ms/页）、stream 524–627ms（基线 243ms，原为 942–1055ms，加详情缓存省掉一次 QQ 往返后接近基线）、lyrics 277–293ms（基线 401ms）；stream 仍约基线的 2.3 倍，归因于当前 QQ 接口单次往返约 280ms（S02 基线折合 121ms/次），侧车协议已与 M0 同为两次调用。
 - pstack：Feature、fix-root-causes。
 
 #### S21 扫码登录界面 ★
