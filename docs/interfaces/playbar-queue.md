@@ -56,12 +56,12 @@ export interface PlayerAudioElement {
   src: string;
   currentTime: number;
   preload: string;
-  hidden: boolean;
+  hidden: boolean | string;
   paused: boolean;
   duration: number;
   volume: number;
   muted: boolean;
-  dataset: Record<string, string>;
+  dataset: Record<string, string | undefined>;
   play(): Promise<void>;
   pause(): void;
   removeAttribute(name: string): void;
@@ -116,8 +116,8 @@ export function createPlaybackController(options?: {
 - 进度来源：媒体 `timeupdate`、`durationchange`、`loadedmetadata` 事件更新 `positionMs`（`Math.round(audio.currentTime * 1000)`）与 `durationMs`（`audio.duration` 有限且非负时 `Math.round(audio.duration * 1000)`，否则 `0`）；位置或时长变化时派发。
 - `setVolume(volume)`：夹在 `[0, 1]`，写入 `audio.volume`（若元素已创建）并更新状态、派发；不改变 `muted`。
 - `toggleMute()`：`muted` 取反，写入 `audio.muted`（若元素已创建）并派发。
-- `stop()`：底层停止并清空 `src`，状态回到初始 `idle` 快照，队列清空，派发。
-- `dispose()`：解绑元素与底层监听、底层销毁音频元素，状态回到初始快照；之后调用方法无效。
+- `stop()`：底层停止并清空 `src`，状态回到 `idle` 快照（`status: 'idle'`、`trackId: null`、`message: null`、`positionMs: 0`、`durationMs: 0`、`queueIndex: -1`、`queueLength: 0`，音量与静音保持），队列清空，派发。
+- `dispose()`：解绑元素与底层监听、底层销毁音频元素，状态回到 `idle` 快照（音量与静音保持）；之后调用方法无效。
 - 底层连接：控制器把自身监听注入底层 `dispatch`（不触发底层默认的 `window` 派发），并把自己创建的音频元素通过 `createAudio` 交给底层；控制器在同一元素上监听 `timeupdate`、`durationchange`、`loadedmetadata`、`seeked`、`playing`、`ended`、`error` 等媒体事件。同一曲目失败后重试沿用 S40 底层行为。
 - `isPlaybackState` 校验对象形状：`status` 为五种取值之一，`trackId`/`message` 为 `string | null`，`positionMs`/`durationMs` 为有限非负数，`volume` 为 `[0, 1]` 内有限数，`muted` 为布尔，`queueIndex`/`queueLength` 为整数且 `queueLength >= 0`。
 
