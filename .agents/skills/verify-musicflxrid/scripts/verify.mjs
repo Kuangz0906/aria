@@ -23,12 +23,16 @@ const qrScreenshotPath = join(artifactsDir, 'qr-show.png');
 const QR_SHOW_LIMIT_MS = 2000;
 const CREDENTIAL_NOTE = '登录凭证仅保存在你的本机';
 const usage =
-  'node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing';
+  'node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound';
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ZcAAAAASUVORK5CYII=';
 const IMPORT_FPS_LIMIT = 55;
 const playlistScreenshotPath = join(artifactsDir, 'playlist-import.png');
 const importingScreenshotPath = join(artifactsDir, 'importing.png');
+const clickToSoundScreenshotPath = join(artifactsDir, 'click-to-sound.png');
+const clickToSoundUnplayablePath = join(artifactsDir, 'click-to-sound-unplayable.png');
+const CLICK_TO_SOUND_LIMIT_MS = 2000;
+const CLICK_TO_SOUND_UNPLAYABLE_INDEX = 2;
 
 async function snapshotDir(dir) {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true });
@@ -553,6 +557,622 @@ async function runImporting() {
   return result;
 }
 
+function buildToneWavDataUrl(frequency, seconds = 1.5, sampleRate = 16000) {
+  const samples = Math.floor(seconds * sampleRate);
+  const dataBytes = samples * 2;
+  const buffer = Buffer.alloc(44 + dataBytes);
+  buffer.write('RIFF', 0, 'ascii');
+  buffer.writeUInt32LE(36 + dataBytes, 4);
+  buffer.write('WAVE', 8, 'ascii');
+  buffer.write('fmt ', 12, 'ascii');
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36, 'ascii');
+  buffer.writeUInt32LE(dataBytes, 40);
+  for (let index = 0; index < samples; index += 1) {
+    const sample = Math.round(Math.sin((2 * Math.PI * frequency * index) / sampleRate) * 0.3 * 32767);
+    buffer.writeInt16LE(sample, 44 + index * 2);
+  }
+  return `data:audio/wav;base64,${buffer.toString('base64')}`;
+}
+
+const STUB_TRACK_COLORS = [
+  '#ff6a00',
+  '#ff2d55',
+  '#ff2d95',
+  '#ffcc00',
+  '#22c55e',
+  '#06b6d4',
+  '#3b82f6',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+  '#f97316',
+  '#ef4444',
+];
+
+function buildStubCoverDataUrl(color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="${color}"/></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function buildStubTracks() {
+  return Array.from({ length: 12 }, (_, index) => ({
+    id: `qq:stub-${index}`,
+    provider: 'qq',
+    remoteId: `stub-${index}`,
+    name: `点播测试 ${index + 1}`,
+    artists: ['验证歌手'],
+    album: '验证专辑',
+    coverUrl: buildStubCoverDataUrl(STUB_TRACK_COLORS[index]),
+    durationMs: 180_000,
+    playable: index !== CLICK_TO_SOUND_UNPLAYABLE_INDEX,
+    playlistIds: ['qq:pl-stub'],
+    order: index,
+    playlistOrders: { 'qq:pl-stub': index },
+  }));
+}
+
+function isClickNoise(text, url) {
+  if (url.endsWith('/favicon.ico')) return true;
+  if (text.includes('fake.invalid') || url.includes('fake.invalid')) return true;
+  if (url.includes('/api/cover') && text.includes('502')) return true;
+  return false;
+}
+
+async function runClickToSound() {
+  const result = {
+    ok: false,
+    scenario: 'click-to-sound',
+    realStream: null,
+    realCacheHit: false,
+    realUnplayable: null,
+    realNotFound: null,
+    clickedCards: [],
+    distinctClicked: 0,
+    p95Ms: null,
+    maxMs: null,
+    limitMs: CLICK_TO_SOUND_LIMIT_MS,
+    playableChroma: null,
+    unplayable: null,
+    consoleErrors: [],
+    evidence: ['artifacts/click-to-sound-unplayable.png', 'artifacts/click-to-sound.png'],
+    evidenceExists: false,
+  };
+  let session = null;
+  try {
+    session = await openDev();
+    const { page } = session;
+    page.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const url = message.location()?.url ?? '';
+      if (isClickNoise(message.text(), url)) return;
+      result.consoleErrors.push(`${message.text()} ${url}`);
+    });
+    page.on('pageerror', (error) => result.consoleErrors.push(error.message));
+
+    await loginWithFakeQr(page);
+    const checkbox = page.locator('input[type="checkbox"][data-playlist-id="qq:pl-commute"]');
+    await checkbox.waitFor({ state: 'visible', timeout: 10_000 });
+    await checkbox.check();
+    await page.locator('button.confirm-import').click();
+    const total = page.locator('[data-total]');
+    await total.waitFor({ state: 'visible', timeout: 20_000 });
+    const totalText = (await total.textContent())?.trim() ?? null;
+    if (totalText !== '曲库共 3 首') throw new Error(`unexpected import total: ${totalText}`);
+
+    const serviceUrl = HEALTH_URL.replace(/\/api\/health$/, '');
+    const postStream = async (trackId) => {
+      const res = await fetch(`${serviceUrl}/api/tracks/${encodeURIComponent(trackId)}/stream`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      const body = await res.json().catch(() => null);
+      return { status: res.status, body };
+    };
+    const first = await postStream('qq:tr-1');
+    const second = await postStream('qq:tr-1');
+    const firstBody = first.body !== null && typeof first.body === 'object' ? first.body : {};
+    const secondBody = second.body !== null && typeof second.body === 'object' ? second.body : {};
+    result.realStream = {
+      status: first.status,
+      url: typeof firstBody.url === 'string' ? firstBody.url : null,
+      expiresAt: typeof firstBody.expiresAt === 'number' ? firstBody.expiresAt : null,
+      quality: typeof firstBody.quality === 'string' ? firstBody.quality : null,
+      keys: Object.keys(firstBody).sort(),
+    };
+    result.realCacheHit =
+      second.status === 200 &&
+      secondBody.url === firstBody.url &&
+      secondBody.expiresAt === firstBody.expiresAt;
+    const unplayableRes = await postStream('qq:tr-3');
+    const unplayableError = unplayableRes.body?.error ?? null;
+    result.realUnplayable = {
+      status: unplayableRes.status,
+      kind: typeof unplayableError?.kind === 'string' ? unplayableError.kind : null,
+      message: typeof unplayableError?.message === 'string' ? unplayableError.message : null,
+    };
+    const unknownRes = await postStream('qq:tr-999');
+    result.realNotFound = {
+      status: unknownRes.status,
+      error: typeof unknownRes.body?.error === 'string' ? unknownRes.body.error : null,
+    };
+
+    const stubTracks = buildStubTracks();
+    const wavUrls = stubTracks.map((_, index) => buildToneWavDataUrl(300 + index * 30));
+    const streamRequests = [];
+    await page.setViewportSize({ width: 1280, height: 1200 });
+    await page.route('**/api/library', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (request.method() === 'GET' && url.pathname === '/api/library') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ playlists: [], tracks: stubTracks, updatedAt: 1 }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.route('**/api/tracks/*/stream', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const match = /^\/api\/tracks\/([^/]+)\/stream$/.exec(url.pathname);
+      const trackId = match === null ? null : decodeURIComponent(match[1]);
+      streamRequests.push({ trackId, at: Date.now() });
+      const index = trackId === null ? -1 : stubTracks.findIndex((track) => track.id === trackId);
+      if (index < 0) {
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'trackNotFound' }),
+        });
+        return;
+      }
+      if (!stubTracks[index].playable) {
+        await route.fulfill({
+          status: 422,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { kind: 'unplayable', message: '该歌曲不可播放' } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ url: wavUrls[index], expiresAt: Date.now() + 300_000, quality: 'high' }),
+      });
+    });
+
+    await page.reload({ waitUntil: 'commit' });
+    await page.waitForFunction(
+      (expected) => globalThis.document.querySelector('#server-status')?.textContent?.trim() === expected,
+      CONNECTED_TEXT,
+      { timeout: STATUS_TIMEOUT_MS, polling: 50 },
+    );
+    await page.waitForFunction(
+      () => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.trackCount === 12 &&
+          wall.cardCount === 120 &&
+          wall.coverLoaded >= 12 &&
+          wall.labelCount > 0
+        );
+      },
+      null,
+      { timeout: 20_000, polling: 100 },
+    );
+    await page.waitForTimeout(500);
+
+    await page.evaluate(() => {
+      const probe = { pointerDownAt: null, events: [], states: [] };
+      globalThis.__clickProbe = probe;
+      window.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (event.target instanceof HTMLCanvasElement) probe.pointerDownAt = performance.now();
+        },
+        true,
+      );
+      document.addEventListener(
+        'playing',
+        (event) => {
+          const playingAt = performance.now();
+          probe.events.push({
+            playingAt,
+            pointerDownAt: probe.pointerDownAt,
+            deltaMs: probe.pointerDownAt === null ? null : playingAt - probe.pointerDownAt,
+          });
+        },
+        true,
+      );
+      window.addEventListener('playback:state', (event) => {
+        const detail = event.detail;
+        if (detail === null || typeof detail !== 'object') return;
+        probe.states.push({
+          status: typeof detail.status === 'string' ? detail.status : null,
+          trackId: typeof detail.trackId === 'string' ? detail.trackId : null,
+          message: typeof detail.message === 'string' ? detail.message : null,
+        });
+      });
+
+      function findLabel(index) {
+        const labels = [...document.querySelectorAll('.wall-card-label')];
+        return (
+          labels.find(
+            (node) =>
+              node instanceof HTMLElement && node.dataset.index === String(index) && node.style.display !== 'none',
+          ) ?? null
+        );
+      }
+
+      function matrixOf(label) {
+        const transform = globalThis.getComputedStyle(label).transform;
+        if (transform === '' || transform === 'none') return null;
+        try {
+          return new DOMMatrix(transform);
+        } catch {
+          return null;
+        }
+      }
+
+      function buildCandidates(values) {
+        const list = [];
+        for (const v of values) {
+          for (const u of values) {
+            const dx = u - 0.5;
+            const dy = v - 0.5;
+            list.push({ u, v, score: dx * dx + dy * dy });
+          }
+        }
+        list.sort((a, b) => a.score - b.score);
+        return list;
+      }
+
+      const innerCandidates = buildCandidates([
+        0.5, 0.46, 0.54, 0.42, 0.58, 0.38, 0.62, 0.34, 0.66, 0.3, 0.7, 0.26, 0.74, 0.22, 0.78, 0.18, 0.82, 0.14,
+        0.86, 0.1, 0.9,
+      ]);
+      const outerCandidates = buildCandidates([
+        0.5, 0.46, 0.54, 0.42, 0.58, 0.38, 0.62, 0.34, 0.66, 0.3, 0.7, 0.26, 0.74, 0.22, 0.78, 0.18, 0.82, 0.14,
+        0.86, 0.1, 0.9, 0.06, 0.94, 0.03, 0.97, 0.98, 0.02,
+      ]);
+
+      function findClickPoint(index) {
+        const label = findLabel(index);
+        if (label === null) return null;
+        const matrix = matrixOf(label);
+        if (matrix === null) return null;
+        const width = globalThis.innerWidth;
+        const height = globalThis.innerHeight;
+        for (const candidates of [innerCandidates, outerCandidates]) {
+          for (const candidate of candidates) {
+            const point = matrix.transformPoint(new DOMPoint(candidate.u * 256, candidate.v * 256));
+            const x = point.x;
+            const y = point.y;
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            if (x < 6 || x > width - 6 || y < 6 || y > height - 6) continue;
+            const hit = globalThis.document.elementFromPoint(x, y);
+            if (!(hit instanceof HTMLCanvasElement)) continue;
+            return { x, y, u: candidate.u, v: candidate.v };
+          }
+        }
+        return null;
+      }
+
+      function cardCenterPoint(index) {
+        const label = findLabel(index);
+        if (label === null) return null;
+        const matrix = matrixOf(label);
+        if (matrix === null) return null;
+        const point = matrix.transformPoint(new DOMPoint(128, 128));
+        if (point.x < 4 || point.x > globalThis.innerWidth - 4) return null;
+        if (point.y < 4 || point.y > globalThis.innerHeight - 4) return null;
+        return { x: point.x, y: point.y };
+      }
+
+      function sampleCanvas(x, y) {
+        const canvas = document.querySelector('.wall-host canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) return null;
+        const rect = canvas.getBoundingClientRect();
+        const sx = Math.round(((x - rect.left) / rect.width) * canvas.width);
+        const sy = Math.round(((y - rect.top) / rect.height) * canvas.height);
+        if (sx < 0 || sy < 0 || sx >= canvas.width || sy >= canvas.height) return null;
+        const copy = document.createElement('canvas');
+        copy.width = canvas.width;
+        copy.height = canvas.height;
+        const context = copy.getContext('2d');
+        if (context === null) return null;
+        context.drawImage(canvas, 0, 0);
+        const data = context.getImageData(sx, sy, 1, 1).data;
+        const r = data[0];
+        const g = data[1];
+        const b = data[2];
+        return { r, g, b, chroma: Math.max(r, g, b) - Math.min(r, g, b) };
+      }
+
+      globalThis.__clickHelpers = { findClickPoint, cardCenterPoint, sampleCanvas };
+    });
+
+    const unplayableIndex = CLICK_TO_SOUND_UNPLAYABLE_INDEX;
+    const unplayableTrack = stubTracks[unplayableIndex];
+    const unplayablePoint = await page.evaluate(
+      (target) => globalThis.__clickHelpers.findClickPoint(target),
+      unplayableIndex,
+    );
+    if (unplayablePoint === null) throw new Error('unplayable card is not clickable');
+    const unplayableClickAt = Date.now();
+    await page.mouse.click(unplayablePoint.x, unplayablePoint.y);
+    const unplayableFocus = await page.evaluate(() => ({
+      index: globalThis.window.__wallProbe?.focusIndex ?? null,
+      title: globalThis.window.__wallProbe?.focusTitle ?? null,
+    }));
+    await page.waitForFunction(
+      () => globalThis.document.querySelector('.wall-notice')?.textContent === '该歌曲不可播放',
+      null,
+      { timeout: 3000, polling: 20 },
+    );
+    const noticeState = await page.evaluate(() => {
+      const element = document.querySelector('.wall-notice');
+      if (!(element instanceof HTMLElement)) return null;
+      return {
+        text: element.textContent,
+        role: element.getAttribute('role'),
+        live: element.getAttribute('aria-live'),
+        visible: element.classList.contains('wall-notice--visible'),
+      };
+    });
+    await page.waitForTimeout(350);
+    const unplayableAfter = await page.evaluate(() => ({
+      events: globalThis.__clickProbe.events.length,
+      states: globalThis.__clickProbe.states.length,
+      audioElements: document.querySelectorAll('audio[data-mfr-audio]').length,
+    }));
+    const unplayableRequests = streamRequests.filter((entry) => entry.trackId === unplayableTrack.id).length;
+    const unplayableCenter = await page.evaluate(
+      (target) => globalThis.__clickHelpers.cardCenterPoint(target),
+      unplayableIndex,
+    );
+    const unplayablePixel =
+      unplayableCenter === null
+        ? null
+        : await page.evaluate(({ x, y }) => globalThis.__clickHelpers.sampleCanvas(x, y), unplayableCenter);
+    mkdirSync(artifactsDir, { recursive: true });
+    await page.screenshot({ path: clickToSoundUnplayablePath });
+    await page.waitForFunction(
+      () => {
+        const element = document.querySelector('.wall-notice');
+        return (
+          element instanceof HTMLElement &&
+          element.textContent === '' &&
+          !element.classList.contains('wall-notice--visible')
+        );
+      },
+      null,
+      { timeout: 4500, polling: 50 },
+    );
+    const noticeDismissMs = Date.now() - unplayableClickAt;
+    result.unplayable = {
+      focusIndex: unplayableFocus.index,
+      focusTitle: unplayableFocus.title,
+      focusMatched: unplayableFocus.index === unplayableIndex && unplayableFocus.title === unplayableTrack.name,
+      notice: noticeState,
+      requests: unplayableRequests,
+      totalRequestsBeforePlayable: streamRequests.length,
+      playingEvents: unplayableAfter.events,
+      states: unplayableAfter.states,
+      audioElements: unplayableAfter.audioElements,
+      chroma: unplayablePixel?.chroma ?? null,
+      dismissed: true,
+      noticeDismissMs,
+    };
+
+    const preferred = [4, 1, 3, 5, 7, 9, 6, 8, 10, 11];
+    const clicked = [];
+    let playableChroma = null;
+    for (let round = 0; round < 10; round += 1) {
+      const clickedIndices = new Set(clicked.map((entry) => entry.index));
+      let chosen = null;
+      for (let attempt = 0; attempt < 12 && chosen === null; attempt += 1) {
+        const orders = [preferred, stubTracks.map((_, index) => index)].map((order) =>
+          order.filter(
+            (index) => !clickedIndices.has(index) && stubTracks[index].playable && index !== unplayableIndex,
+          ),
+        );
+        for (const order of orders) {
+          for (const index of order) {
+            const point = await page.evaluate(
+              (target) => globalThis.__clickHelpers.findClickPoint(target),
+              index,
+            );
+            if (point !== null) {
+              chosen = { index, point };
+              break;
+            }
+          }
+          if (chosen !== null) break;
+        }
+        if (chosen === null) await page.waitForTimeout(120);
+      }
+      if (chosen === null) throw new Error(`no clickable playable card for click ${round + 1}`);
+      const track = stubTracks[chosen.index];
+      const before = await page.evaluate(() => ({
+        events: globalThis.__clickProbe.events.length,
+        states: globalThis.__clickProbe.states.length,
+      }));
+      const requestsBefore = streamRequests.length;
+      await page.mouse.click(chosen.point.x, chosen.point.y);
+      const focus = await page.evaluate(() => ({
+        index: globalThis.window.__wallProbe?.focusIndex ?? null,
+        title: globalThis.window.__wallProbe?.focusTitle ?? null,
+      }));
+      try {
+        await page.waitForFunction(
+          ({ expectedEvents, trackId }) => {
+            const probe = globalThis.__clickProbe;
+            if (probe.events.length < expectedEvents) return false;
+            const state = probe.states[probe.states.length - 1];
+            return state !== undefined && state.status === 'playing' && state.trackId === trackId;
+          },
+          { expectedEvents: before.events + 1, trackId: track.id },
+          { timeout: 4000, polling: 10 },
+        );
+      } catch {
+        const diagnostic = await page.evaluate(() => ({
+          events: globalThis.__clickProbe.events,
+          states: globalThis.__clickProbe.states.slice(-4),
+          notice: document.querySelector('.wall-notice')?.textContent ?? null,
+          audioElements: document.querySelectorAll('audio[data-mfr-audio]').length,
+        }));
+        throw new Error(
+          `no playing event for ${track.id} at (${chosen.point.x.toFixed(1)},${chosen.point.y.toFixed(1)}): ${JSON.stringify(diagnostic)}`,
+        );
+      }
+      await page.waitForFunction(
+        () => {
+          const audio = document.querySelector('audio[data-mfr-audio]');
+          return (
+            audio instanceof HTMLAudioElement &&
+            audio.paused === false &&
+            audio.currentTime > 0.02
+          );
+        },
+        null,
+        { timeout: 2000, polling: 20 },
+      );
+      const after = await page.evaluate(
+        ({ fromEvents, fromStates }) => {
+          const probe = globalThis.__clickProbe;
+          const audio = document.querySelector('audio[data-mfr-audio]');
+          return {
+            newEvents: probe.events.slice(fromEvents),
+            newStates: probe.states.slice(fromStates),
+            audio:
+              audio instanceof HTMLAudioElement
+                ? { currentTime: audio.currentTime, paused: audio.paused }
+                : null,
+          };
+        },
+        { fromEvents: before.events, fromStates: before.states },
+      );
+      if (playableChroma === null) {
+        const center = await page.evaluate(
+          (target) => globalThis.__clickHelpers.cardCenterPoint(target),
+          chosen.index,
+        );
+        if (center !== null) {
+          const pixel = await page.evaluate(
+            ({ x, y }) => globalThis.__clickHelpers.sampleCanvas(x, y),
+            center,
+          );
+          if (pixel !== null) playableChroma = pixel.chroma;
+        }
+      }
+      const newRequests = streamRequests.slice(requestsBefore);
+      const event = after.newEvents[0] ?? null;
+      clicked.push({
+        index: chosen.index,
+        trackId: track.id,
+        focusIndex: focus.index,
+        focusTitle: focus.title,
+        focusImmediate: focus.index === chosen.index && focus.title === track.name,
+        latencyMs: event !== null && typeof event.deltaMs === 'number' ? Math.round(event.deltaMs) : null,
+        playingEvents: after.newEvents.length,
+        requestIds: newRequests.map((entry) => entry.trackId),
+        currentTime: after.audio?.currentTime ?? null,
+        paused: after.audio?.paused ?? null,
+        stateStatus: after.newStates[after.newStates.length - 1]?.status ?? null,
+      });
+    }
+    result.playableChroma = playableChroma;
+    result.clickedCards = clicked;
+    result.distinctClicked = new Set(clicked.map((entry) => entry.trackId)).size;
+    const deltas = clicked
+      .map((entry) => entry.latencyMs)
+      .filter((value) => typeof value === 'number')
+      .sort((a, b) => a - b);
+    if (deltas.length > 0) {
+      const p95Index = Math.min(deltas.length - 1, Math.ceil(deltas.length * 0.95) - 1);
+      result.p95Ms = deltas[Math.max(0, p95Index)];
+      result.maxMs = deltas[deltas.length - 1];
+    }
+    await page.screenshot({ path: clickToSoundScreenshotPath });
+
+    const unplayableChroma = result.unplayable.chroma;
+    result.ok =
+      result.realStream?.status === 200 &&
+      typeof result.realStream.url === 'string' &&
+      typeof result.realStream.expiresAt === 'number' &&
+      typeof result.realStream.quality === 'string' &&
+      result.realStream.keys.length === 3 &&
+      result.realStream.keys.join(',') === 'expiresAt,quality,url' &&
+      result.realCacheHit &&
+      result.realUnplayable?.status === 422 &&
+      result.realUnplayable.kind === 'unplayable' &&
+      result.realUnplayable.message === '该歌曲不可播放' &&
+      result.realNotFound?.status === 404 &&
+      result.realNotFound.error === 'trackNotFound' &&
+      clicked.length === 10 &&
+      result.distinctClicked === 10 &&
+      clicked.every(
+        (entry) =>
+          entry.focusImmediate &&
+          typeof entry.latencyMs === 'number' &&
+          entry.latencyMs > 0 &&
+          entry.playingEvents >= 1 &&
+          entry.requestIds.length === 1 &&
+          entry.requestIds[0] === entry.trackId &&
+          typeof entry.currentTime === 'number' &&
+          entry.currentTime > 0.02 &&
+          entry.paused === false &&
+          entry.stateStatus === 'playing',
+      ) &&
+      result.p95Ms !== null &&
+      result.p95Ms <= CLICK_TO_SOUND_LIMIT_MS &&
+      result.unplayable.focusIndex === unplayableIndex &&
+      result.unplayable.focusMatched === true &&
+      result.unplayable.notice?.text === '该歌曲不可播放' &&
+      result.unplayable.notice.role === 'status' &&
+      result.unplayable.notice.live === 'polite' &&
+      result.unplayable.notice.visible === true &&
+      result.unplayable.requests === 0 &&
+      result.unplayable.totalRequestsBeforePlayable === 0 &&
+      result.unplayable.playingEvents === 0 &&
+      result.unplayable.audioElements === 0 &&
+      result.unplayable.noticeDismissMs >= 2000 &&
+      result.unplayable.noticeDismissMs <= 4000 &&
+      unplayableChroma !== null &&
+      playableChroma !== null &&
+      unplayableChroma <= 20 &&
+      playableChroma >= 60 &&
+      unplayableChroma < playableChroma * 0.35 &&
+      result.consoleErrors.length === 0 &&
+      existsSync(clickToSoundScreenshotPath) &&
+      existsSync(clickToSoundUnplayablePath);
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : String(error);
+    result.ok = false;
+  } finally {
+    if (session !== null) {
+      await session.browser.close().catch(() => {});
+      session.dev.stop();
+      await rm(session.dataDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  result.evidenceExists = existsSync(clickToSoundScreenshotPath) && existsSync(clickToSoundUnplayablePath);
+  result.ok = result.ok && result.evidenceExists;
+  return result;
+}
+
 async function main() {
   const [scenario, ...rest] = process.argv.slice(2);
   const named = scenario === 'app' && rest.includes('--scenario') ? rest[rest.indexOf('--scenario') + 1] : null;
@@ -561,6 +1181,7 @@ async function main() {
     'qr-show': runQrShow,
     playlist: runPlaylist,
     importing: runImporting,
+    'click-to-sound': runClickToSound,
   };
   const runner = scenario === 'boot' ? runners.boot : named === null ? undefined : runners[named];
   if (runner === undefined) {
