@@ -32,12 +32,13 @@ export async function fetchWallLibrary(signal?: AbortSignal): Promise<WallLibrar
 | `artists` | `artist` | 过滤空串后以 ` / ` 连接；没有可用歌手时为 `未知歌手` |
 | `provider` | `platform` | `'qq'` 或 `'netease'` |
 | `coverUrl` | `coverUrl` | 原样；空串保留为占位态，由卡片层显示占位 |
+| `playable` | `playable` | 原样布尔值（S40 起） |
 
 `fetchWallLibrary` 约定：
 
 - `GET /api/library`，超时 10 秒；`signal` 可取消。
 - 顶层必须带 `tracks` 数组，否则 `{ ok: false, reason: 'other' }`。
-- 逐项校验 `id`、`name`、`artists`、`provider`、`coverUrl`；缺字段或类型不对的单项跳过，不拖垮整面墙。
+- 逐项校验 `id`、`name`、`artists`、`provider`、`coverUrl`、`playable`（布尔）；缺字段或类型不对的单项跳过，不拖垮整面墙。
 - `tracks` 保持服务端顺序；`total` 为解析后的曲目数，与 `libraryTotal` 对齐。
 - 网络异常/超时/取消为 `{ ok: false, reason: 'network' }`；非 2xx 或结构错误为 `{ ok: false, reason: 'other' }`。
 
@@ -100,6 +101,7 @@ interface LibraryStore {
 - 文字亮度与卡片一致，按焦点角距离从 100% 衰减到 40%。
 - 装饰补位卡是暗化唱片卡：无封面、无文字，使用暗色底与暗色音符/唱片记号。
 - 占位卡（封面加载中或失败）保留平台主题色底与音符图标；封面淡入完成后音符不再盖在封面上。
+- 不可播放的曲目卡（`playable === false`）呈置灰状态：底色为无彩度深灰，封面在着色器中降饱和并压暗；可播放卡保持平台色调（S40 起，详见 [stream-play.md](stream-play.md)）。
 
 ### 墙面探针（`window.__wallProbe`）
 
