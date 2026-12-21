@@ -1,0 +1,36 @@
+# Wall layout
+
+With `?fixture=2000` the app fills the viewport with a closed cylindrical wall of 2000 placeholder cards. Five rows of square cards wrap all the way around the observer, each card carries a platform-coloured tile and a music-note glyph, and a debug slider rotates the wall through 360 degrees without exposing an edge or a background hole.
+
+## Sub-features
+
+- `wall-math` the layout is a pure function: five rows, `columns = ceil(tracks / rows)`, radius from the total circumference, uniform angular step, inward-facing cards, and decorative filler slots when tracks do not fill the last column. Unit tests cover column count, chord spacing, ring closure, inward normals and row spacing.
+- `wall-instancing` one `InstancedMesh` draws all 2000 cards and a second one draws the shared note glyph; each instance gets its own colour from the platform and a deterministic id hash.
+- `wall-view` the camera sits just inside the front of the ring so the wall fills the screen; a labelled range slider (`input.wall-slider`, `aria-label="旋转墙面"`) rotates the wall, and `window.__wallProbe.setAngle(degrees)` drives it from a script.
+- `wall-fixture` `web/src/wall/__fixtures__/tracks.ts` supplies a fixed, deterministic 2000-track sample with both platform colours.
+- `wall-probe` `window.__wallProbe` reports `buildMs`, `cardCount` and the current `angle`; `?probe=1` adds the shared frame-rate readout at `#probe-output`.
+
+## How to get to it (user POV)
+
+- Open `http://127.0.0.1:5173/?fixture=2000`. The wall appears behind the topbar.
+- Drag the `旋转墙面` slider at the bottom left to look around the full ring.
+- Add `&probe=1` to see the frame-rate overlay used by the measured run.
+
+## Driving it with verify-musicflxrid
+
+Preconditions:
+
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- The script starts its own dev with a temp `MFR_DATA_DIR`, needs no login or vault data, and stops only the tree it started.
+
+- **Build, frame rate and 360 degrees.** Run `node .agents/skills/verify-musicflxrid/scripts/wall-layout.mjs`. Exit code `0`; one JSON line with `"ok": true`, `buildMs <= 500`, `cardCount: 2000`, `fps >= 55`, `coverage` values at 0/90/180/270 degrees all `>= 0.12`, `angleViaSlider: 45`, `sliderLabel: "旋转墙面"` and four `evidence` paths. The script samples 320×200 pixels drawn from the WebGL canvas and counts pixels brighter than the background; roughly 0.82 coverage means the wall fills the viewport at every sampled angle. Screenshots `artifacts/wall-0.png`, `wall-90.png`, `wall-180.png` and `wall-270.png` show the same full wall with different cards in front. The measured run printed `buildMs: 72.1`, `fps: 143.98` and coverage `0.817` at all four angles.
+- **Unit proof.** Run `npm run test:unit`. `web/src/wall/layout.test.ts` proves the pure layout math with seven cases, including 2000 tracks giving 400 columns and a closed ring.
+- **Teardown.** The script removes its temp data directory and stops dev. `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` then exits `1` with empty `listeners`.
+
+## Gotchas
+
+- S05 never landed, so the PLAN's "baseline is S05" has no measured reference. The S30 numbers are the first wall frame-rate numbers in this repo; later wall slices should compare against them and say so.
+- The coverage number proves the viewport is filled with non-background pixels, not that the right cards are visible. Check the four screenshots as well.
+- At 144 Hz the probe keeps 300 frames, about 2.1 seconds; the script waits 3 seconds before reading the report.
+- The fixture path is a dev hook in `web/src/App.tsx` and is outside S30's original "only change" list. Later slices that mount the wall for real data should replace it.
+- The probe overlay is part of the screenshots because `?probe=1` is used for the frame-rate read; the wall itself is unchanged by it.
