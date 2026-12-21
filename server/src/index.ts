@@ -11,7 +11,9 @@ import { createLoginRoute } from './http/login.ts';
 import { providers } from './http/providers.ts';
 import type { LibraryStore } from './library/store.ts';
 import { createBrokenLibrary, isLibraryError, openLibrary, resolveLibraryDir } from './library/store.ts';
-import { defaultRegistry } from './providers/registry.ts';
+import { createFakeAdapter } from './providers/fake.ts';
+import type { ProviderRegistry } from './providers/registry.ts';
+import { createRegistry, defaultRegistry } from './providers/registry.ts';
 import { warmQqSidecar } from './providers/qq/index.ts';
 
 const HOST = '127.0.0.1';
@@ -54,17 +56,27 @@ async function loadLibrary(): Promise<LibraryStore> {
 const vault = await loadVault();
 const libraryStore = await loadLibrary();
 const devFakeLogin = process.env.MFR_DEV_FAKE_LOGIN === '1';
+const registry = buildRegistry(devFakeLogin);
+
+function buildRegistry(devMode: boolean): ProviderRegistry {
+  if (!devMode) return defaultRegistry;
+  const devRegistry = createRegistry();
+  const fake = createFakeAdapter();
+  devRegistry.register('fake', fake);
+  devRegistry.register('qq', fake);
+  return devRegistry;
+}
 
 const app = new Hono();
 app.route('/', health);
 app.route('/', providers);
-app.route('/', createLoginRoute({ vault, registry: defaultRegistry, devFakeLogin }));
-app.route('/', createLibraryRoute({ store: libraryStore, vault, registry: defaultRegistry }));
+app.route('/', createLoginRoute({ vault, registry, devFakeLogin }));
+app.route('/', createLibraryRoute({ store: libraryStore, vault, registry }));
 app.route(
   '/',
   createAccountsRoute({
     vault,
-    registry: defaultRegistry,
+    registry,
     devFakeLogin,
   }),
 );
@@ -90,7 +102,9 @@ async function warmBeforeListen(): Promise<void> {
   }
 }
 
-await warmBeforeListen();
+if (!devFakeLogin) {
+  await warmBeforeListen();
+}
 
 serve({ fetch: app.fetch, hostname: HOST, port: PORT }, (info) => {
   console.log(`MusicFlxRid server listening on http://${HOST}:${info.port}`);
