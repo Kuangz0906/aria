@@ -3,6 +3,8 @@ import { fetchHealth } from './api/health.ts';
 import { useAccountsStore } from './state/accounts.ts';
 import { AccountEntry } from './ui/account/AccountEntry.tsx';
 import { BindModal } from './ui/account/BindModal.tsx';
+import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
+import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
 
 type Connection = 'connecting' | 'connected' | 'disconnected';
 
@@ -21,6 +23,8 @@ export function App() {
   useEffect(() => {
     void loadAccounts();
   }, [loadAccounts]);
+
+  useEffect(() => attachLoginAutoOpen(), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +63,7 @@ export function App() {
         </div>
       </header>
       <BindModal />
+      <PlaylistDrawer />
     </div>
   );
 }

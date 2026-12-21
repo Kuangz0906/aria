@@ -5,6 +5,8 @@ import { parseCredential, ProviderError } from './types.ts';
 export const FAKE_PROVIDER_ID = 'fake';
 
 const ACCOUNT_ID = 'qq:10001';
+const FAKE_QR_IMAGE =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ZcAAAAASUVORK5CYII=';
 
 const PLAYLISTS: Playlist[] = [
   {
@@ -173,7 +175,7 @@ export function createFakeAdapter(options: { fault?: ProviderFault } = {}): Prov
       const key = `fake-qr-${loginSequence}`;
       const session = {
         key,
-        qrImage: `fake-qr://${key}`,
+        qrImage: FAKE_QR_IMAGE,
         expiresAt: Date.now() + 120_000,
         polls: 0,
         boundAt: null,

@@ -1,0 +1,187 @@
+import { create } from 'zustand';
+import type { Playlist } from '../../../shared/src/domain.ts';
+import { fetchImportJob, fetchLibraryTotal, fetchPlaylists, startImport } from '../ui/playlist/api.ts';
+import type { ImportJob } from '../ui/playlist/api.ts';
+
+export type PlaylistCategory = 'created' | 'collected';
+
+const COLLECTED_PREFIX = 'collected:';
+const FAVORITE_KEYWORDS = ['我喜欢', '红心'];
+
+export const IMPORT_POLL_INTERVAL_MS = 500;
+
+const LOAD_FAILED_MESSAGE = '歌单加载失败，请稍后重试';
+const NOT_LOGGED_IN_MESSAGE = '请先绑定账号后再导入';
+const NETWORK_FAILED_MESSAGE = '网络异常，请检查网络后重试';
+const IMPORT_FAILED_MESSAGE = '导入失败，请稍后重试';
+const PARTIAL_FAILED_MESSAGE = '部分歌单导入失败';
+
+export function classifyPlaylist(playlist: Playlist): PlaylistCategory {
+  return playlist.remoteId.startsWith(COLLECTED_PREFIX) ? 'collected' : 'created';
+}
+
+export function defaultSelectedIds(playlists: Playlist[]): string[] {
+  return playlists
+    .filter((playlist) => FAVORITE_KEYWORDS.some((keyword) => playlist.name.includes(keyword)))
+    .map((playlist) => playlist.id);
+}
+
+export function importProgressPercent(job: ImportJob | null): number {
+  if (job === null || job.totalPlaylists <= 0) return 0;
+  const percent = Math.round((job.donePlaylists / job.totalPlaylists) * 100);
+  return Math.min(100, Math.max(0, percent));
+}
+
+export interface LibraryStore {
+  drawerOpen: boolean;
+  loading: boolean;
+  playlists: Playlist[];
+  loadError: string | null;
+  selectedIds: string[];
+  job: ImportJob | null;
+  importing: boolean;
+  importError: string | null;
+  libraryTotal: number | null;
+  openDrawer: () => Promise<void>;
+  closeDrawer: () => void;
+  togglePlaylist: (playlistId: string) => void;
+  loadPlaylists: () => Promise<void>;
+  confirmImport: () => Promise<void>;
+  refreshTotal: () => Promise<void>;
+}
+
+let loadSeq = 0;
+let importSeq = 0;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearPollTimer(): void {
+  if (pollTimer !== undefined) {
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+  }
+}
+
+function confirmErrorMessage(reason: 'unauthorized' | 'network' | 'other'): string {
+  switch (reason) {
+    case 'unauthorized':
+      return NOT_LOGGED_IN_MESSAGE;
+    case 'network':
+      return NETWORK_FAILED_MESSAGE;
+    case 'other':
+      return IMPORT_FAILED_MESSAGE;
+    default: {
+      const _exhaustive: never = reason;
+      return _exhaustive;
+    }
+  }
+}
+
+function jobFailureMessage(job: ImportJob): string | null {
+  if (job.status === 'failed') return IMPORT_FAILED_MESSAGE;
+  if (job.errors.length > 0) return PARTIAL_FAILED_MESSAGE;
+  return null;
+}
+
+export const useLibraryStore = create<LibraryStore>()((set, get) => {
+  const refreshTotal = async (): Promise<void> => {
+    const result = await fetchLibraryTotal();
+    if (result.ok) set({ libraryTotal: result.total });
+  };
+
+  const pollJob = async (jobId: string, seq: number): Promise<void> => {
+    if (seq !== importSeq) return;
+    const result = await fetchImportJob(jobId);
+    if (seq !== importSeq) return;
+    if (!result.ok) {
+      set({ importing: false, importError: confirmErrorMessage(result.reason) });
+      return;
+    }
+    const job = result.job;
+    set({ job });
+    if (job.status === 'running') {
+      pollTimer = setTimeout(() => {
+        pollTimer = undefined;
+        void pollJob(jobId, seq);
+      }, IMPORT_POLL_INTERVAL_MS);
+      return;
+    }
+    await refreshTotal();
+    if (seq !== importSeq) return;
+    set({ importing: false, importError: jobFailureMessage(job) });
+  };
+
+  return {
+    drawerOpen: false,
+    loading: false,
+    playlists: [],
+    loadError: null,
+    selectedIds: [],
+    job: null,
+    importing: false,
+    importError: null,
+    libraryTotal: null,
+    openDrawer: async () => {
+      set({ drawerOpen: true });
+      await get().loadPlaylists();
+    },
+    closeDrawer: () => {
+      set({ drawerOpen: false });
+    },
+    togglePlaylist: (playlistId) => {
+      set((state) => {
+        const selected = state.selectedIds.includes(playlistId);
+        return {
+          selectedIds: selected
+            ? state.selectedIds.filter((id) => id !== playlistId)
+            : [...state.selectedIds, playlistId],
+        };
+      });
+    },
+    loadPlaylists: async () => {
+      const seq = ++loadSeq;
+      set({ loading: true, loadError: null });
+      const [playlistsResult, totalResult] = await Promise.all([fetchPlaylists(), fetchLibraryTotal()]);
+      if (seq !== loadSeq) return;
+      if (!playlistsResult.ok) {
+        set({ loading: false, loadError: LOAD_FAILED_MESSAGE });
+        return;
+      }
+      set((state) => ({
+        loading: false,
+        playlists: playlistsResult.playlists,
+        selectedIds: defaultSelectedIds(playlistsResult.playlists),
+        libraryTotal: totalResult.ok ? totalResult.total : state.libraryTotal,
+      }));
+    },
+    confirmImport: async () => {
+      const state = get();
+      if (state.importing || state.selectedIds.length === 0) return;
+      clearPollTimer();
+      const seq = ++importSeq;
+      const playlistIds = [...state.selectedIds];
+      set({ importing: true, importError: null, job: null });
+      const result = await startImport(playlistIds);
+      if (seq !== importSeq) return;
+      if (!result.ok) {
+        set({ importing: false, importError: confirmErrorMessage(result.reason) });
+        return;
+      }
+      set({
+        job: {
+          jobId: result.jobId,
+          status: 'running',
+          totalPlaylists: playlistIds.length,
+          donePlaylists: 0,
+          importedTracks: 0,
+          errors: [],
+          startedAt: Date.now(),
+          finishedAt: null,
+        },
+      });
+      await pollJob(result.jobId, seq);
+    },
+    refreshTotal: async () => {
+      await refreshTotal();
+    },
+  };
+});
