@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchHealth } from './api/health.ts';
 import { useAccountsStore } from './state/accounts.ts';
+import { useLibraryStore } from './state/library.ts';
 import { AccountEntry } from './ui/account/AccountEntry.tsx';
 import { AccountPage } from './ui/account/AccountPage.tsx';
 import { BindModal } from './ui/account/BindModal.tsx';
@@ -9,7 +10,9 @@ import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
 import { FocusBar } from './ui/focusbar/FocusBar.tsx';
 import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
+import type { WallTrack } from './wall/layout.ts';
 import { mountWall } from './wall/scene.ts';
+import type { WallProbe } from './wall/scene.ts';
 
 type Connection = 'connecting' | 'connected' | 'disconnected';
 
@@ -20,32 +23,60 @@ const STATUS_TEXT: Record<Connection, string> = {
 };
 
 const RETRY_MS = 500;
+const EMPTY_TRACKS: readonly WallTrack[] = [];
 
 export function App() {
   const wallFixture = new URLSearchParams(window.location.search).get('fixture') === '2000';
   const [connection, setConnection] = useState<Connection>('connecting');
   const [accountPageOpen, setAccountPageOpen] = useState(false);
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
+  const accounts = useAccountsStore((state) => state.accounts);
+  const accountsLoaded = useAccountsStore((state) => state.loaded);
+  const openBind = useAccountsStore((state) => state.openBind);
+  const wallTracks = useLibraryStore((state) => state.wallTracks);
+  const loadWall = useLibraryStore((state) => state.loadWall);
+  const probeRef = useRef<WallProbe | null>(null);
+  const appliedTracksRef = useRef<readonly WallTrack[] | null>(null);
+
+  const unbound = accountsLoaded && accounts.length === 0;
+  const visibleTracks = useMemo<readonly WallTrack[]>(() => {
+    if (wallFixture || unbound || wallTracks.length === 0) return EMPTY_TRACKS;
+    return wallTracks;
+  }, [wallFixture, unbound, wallTracks]);
 
   useEffect(() => {
     void loadAccounts();
-  }, [loadAccounts]);
+    void loadWall();
+  }, [loadAccounts, loadWall]);
 
   useEffect(() => attachLoginAutoOpen(), []);
 
   useEffect(() => {
-    if (!wallFixture) return undefined;
     const app = document.querySelector('.app');
     if (app === null) return undefined;
     const host = document.createElement('div');
     host.className = 'wall-host';
     app.prepend(host);
-    const probe = mountWall(host, FIXTURE_2000);
+    const initialTracks = wallFixture ? FIXTURE_2000 : EMPTY_TRACKS;
+    const probe = mountWall(host, initialTracks);
+    probeRef.current = probe;
+    appliedTracksRef.current = initialTracks;
     return () => {
       probe.dispose();
+      if (probeRef.current === probe) probeRef.current = null;
+      appliedTracksRef.current = null;
       host.remove();
     };
-  }, []);
+  }, [wallFixture]);
+
+  useEffect(() => {
+    if (wallFixture) return;
+    const probe = probeRef.current;
+    if (probe === null) return;
+    if (appliedTracksRef.current === visibleTracks) return;
+    probe.setTracks(visibleTracks);
+    appliedTracksRef.current = visibleTracks;
+  }, [wallFixture, visibleTracks]);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,7 +105,20 @@ export function App() {
   return (
     <div className="app">
       <div className="scene" aria-hidden="true" />
-      {wallFixture && <FocusBar />}
+      {(wallFixture || visibleTracks.length > 0) && <FocusBar />}
+      {!wallFixture && accountsLoaded && accounts.length === 0 && (
+        <div className="wall-guide-layer">
+          <button
+            type="button"
+            className="wall-guide"
+            aria-label="绑定音乐账号"
+            onClick={() => openBind()}
+          >
+            <span className="wall-guide__title">绑定音乐账号</span>
+            <span className="wall-guide__hint">连接 QQ 音乐并导入歌单，你的曲库会铺满这面墙</span>
+          </button>
+        </div>
+      )}
       {!wallFixture && (
         <header className="topbar">
           <div className="topbar-actions">
