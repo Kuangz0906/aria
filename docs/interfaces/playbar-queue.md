@@ -140,7 +140,7 @@ export function createPlaybackController(options?: {
   - 指针移到进度条上未拖动时同样按位置更新 `.playbar__hover-time` 文本并显示；移出且未拖动时清空文本并隐藏。
   - 进度条键盘：`ArrowLeft` / `ArrowRight` 以 5 秒步长调用 `controller.seek`。
   - 拖动期间显示的当前时间与填充宽度用本地 `displayMs`，不被外部状态覆盖；结束后回到 `state.positionMs`。
-- 布局：`.playbar` 固定底部居中（`bottom: 18px`，`z-index: 20`，宽 `min(860px, calc(100vw - 32px))`，玻璃拟态与现有面板一致，`pointer-events: auto`）。`.focusbar` 上移到 `bottom: 104px`，`.wall-notice` 上移到 `bottom: 176px`，三者与顶栏互不遮挡。
+- 布局：`.playbar` 固定底部居中（`bottom: 18px`，`z-index: 20`，宽 `min(860px, calc(100vw - 32px))`，玻璃拟态与现有面板一致，`pointer-events: auto`）。`.focusbar` 上移到 `bottom: 118px`，`.wall-notice` 上移到 `bottom: 190px`，三者与顶栏互不遮挡。
 
 ## 接线（`web/src/App.tsx`、`web/src/ui/focusbar/FocusBar.tsx`，修改）
 
@@ -155,5 +155,5 @@ export function createPlaybackController(options?: {
 ## 验证契约
 
 - 单元：`web/src/playback/queue.test.ts` 覆盖只保留可播放曲目、从所点曲目旋转、未命中/`null` 回退首首、`queueCurrent`、下一首/上一首、首尾循环、单曲队列与空队列；`web/src/playback/controller.test.ts` 覆盖 `play` 建队与起播、`next`/`previous` 循环并切换、暂停/继续、`ended` 自动下一首与末首回卷、`seek` 夹取与 `seeked` 校准、`timeupdate`/`durationchange` 进度、音量夹取与静音、`stop`/`dispose`、`isPlaybackState` 校验。S40 的 `audio.test.ts` 保持通过。
-- 实机：`verify.mjs app --scenario playbar` 在真实 Chrome 中走临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，假登录并导入后以路由桩提供 5 首曲目（4 首可播放带彩色 data URL 封面 + 1 首不可播放）与每首不同频率的 12 秒 WAV 音调，真实鼠标点第一张可播卡开始播放，依次验证：播放条可见、标题/歌手与焦点卡及 `.focusbar__title` 一致、封面缩略图已加载；上一首/下一首切换曲目且焦点卡与播放条同步，首首上一首回卷到末首、末首下一首回到首首；暂停后 `<audio>.paused` 为真且按钮变为 `播放`，继续后恢复；悬停进度条显示对应 `mm:ss` 时间；拖动进度条后 `seeked` 事件在 200ms 内到达，`currentTime` 落到目标位置附近并继续前进，播放条当前时间与填充宽度更新；静音切换 `audio.muted` 与按钮标签，音量滑块设为 40 后 `audio.volume` 约为 0.4；把进度拖到曲尾等待自动下一首（末首时回卷到首首）且焦点卡同步；控制台无错误；写出 `artifacts/playbar.png`。
+- 实机：`verify.mjs app --scenario playbar` 在真实 Chrome 中走临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，假登录后以路由桩提供 5 首曲目（4 首可播放带彩色 data URL 封面 + 1 首不可播放）与每首不同频率的 12 秒 WAV 音调，真实鼠标点当前可见的第一张可播卡（5 行布局中索引 1 所在行；索引 0 的下排卡在 900 高视口下被底部播放条遮挡）开始播放，依次验证：播放条可见、标题/歌手与焦点卡及 `.focusbar__title` 一致、封面缩略图已加载；上一首/下一首切换曲目且焦点卡与播放条同步，首首上一首回卷到末首、末首下一首回到首首；暂停后 `<audio>.paused` 为真且按钮变为 `播放`，继续后恢复；悬停进度条显示对应 `mm:ss` 时间；拖动进度条后 `seeked` 事件在 200ms 内到达，`currentTime` 落到目标位置附近并继续前进，播放条当前时间与填充宽度更新；静音切换 `audio.muted` 与按钮标签，音量滑块设为 40 后 `audio.volume` 约为 0.4；把进度拖到曲尾等待自动下一首（末首时回卷到首首）且焦点卡同步；控制台无错误；写出 `artifacts/playbar.png`。
 - 性能：指标为拖动提交到 `seeked` 事件（页面内捕获 `pointerup` 时间戳到 `<audio>` 的 `seeked` 事件），失败线 200ms；做多次拖动取 p95 与最大值。计划中的 `probe app --scenario seek` 命令行探针仍未实现，由验证脚本在页面内计时并在证据中注明；基线为 S40 的点选到出声 p95（423ms）。拖动期间不实时 seek，只在抬起时提交一次。

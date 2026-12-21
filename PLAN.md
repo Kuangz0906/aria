@@ -530,13 +530,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S41 播放条与队列 ★
 
-- [ ] 依赖：S40、S32。分支 `s41/playbar-queue`，自 `main`。
-- [ ] 只改：`web/src/ui/playbar/**`、`web/src/playback/queue.ts`、`web/src/playback/controller.ts`
-- [ ] 唯一改动：底部悬浮播放条，含封面缩略图、歌名、歌手、可拖动的进度条与悬停时间、播放暂停、上一首、下一首、音量与静音。队列是当前范围内的全部可播放歌曲，从所点那首开始。一首结束自动下一首。
-- [ ] 可见结果：播放条上的信息与焦点卡一致。上一首和下一首可用。
-- [ ] 单元：队列导航，首尾循环。
-- [ ] 实机：拖动进度条，听到的位置跟着变。
-- [ ] 性能：指标是跳转完成时间。探针是 `probe app --scenario seek`，取拖动时间戳到 `seeked` 事件。基线是 S40 的起播耗时。失败线是大于 200 毫秒。
+- [x] 依赖：S40、S32。分支 `s41/playbar-queue`，自 `main`。
+- [x] 只改：`web/src/ui/playbar/**`、`web/src/playback/queue.ts`、`web/src/playback/controller.ts`
+- [x] 唯一改动：底部悬浮播放条，含封面缩略图、歌名、歌手、可拖动的进度条与悬停时间、播放暂停、上一首、下一首、音量与静音。队列是当前范围内的全部可播放歌曲，从所点那首开始。一首结束自动下一首。
+- [x] 可见结果：播放条上的信息与焦点卡一致。上一首和下一首可用。
+- [x] 单元：队列导航，首尾循环。
+- [x] 实机：拖动进度条，听到的位置跟着变。
+- [x] 性能：指标是跳转完成时间。探针是 `probe app --scenario seek`，取拖动时间戳到 `seeked` 事件。基线是 S40 的起播耗时。失败线是大于 200 毫秒。
+- 证据（2026-12-21）：分支 `s41/playbar-queue`，自 `main`（`2a5ac78`）。提交 `f338a89`（契约 `docs/interfaces/playbar-queue.md`）、`023314f`（纯队列模型）、`81008a6`（队列感知控制器）、`156f456`（播放条与焦点同步）。越界文件（不在"只改"清单）：`web/src/App.tsx` 与 `web/src/app.css`（播放控制器接线、`playback:state` 同步焦点、提示上移避让播放条）、`web/src/ui/focusbar/focusbar.css`（信息条上移）、`docs/interfaces/**`、项目验证 skill（`verify.mjs` 的 `playbar` 场景、`features/playbar-queue.md`、`features/README.md`、`SKILL.md`、`artifacts/playbar.png`）。实现：`queue.ts` 纯函数只保留 `playable` 曲目、按起点旋转、首尾循环；`controller.ts` 复用 S40 音频传输，状态快照含播放/暂停/音量/静音/队列位置，`ended` 自动下一首并循环；`PlayBar.tsx` 只读状态并调用方法，拖动进度条时先本地更新、抬手才提交一次 `seek`，方向键左右各跳 5 秒；播放条曲目与焦点卡、信息条一致，上一首/下一首与自动续播会转动墙面。单元：`npm run check` 退出 0（vitest 335 通过 / 10 跳过，Python 82，Node 28），新增 `queue.test.ts` 与 `controller.test.ts`。实机：`verify.mjs app --scenario playbar` 在真实 Chrome 用临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，桩 5 首曲目（1 首不可播放）与 12 秒 WAV，读到 idle 播放条 `未播放`、上下一首禁用、进度条与时长 `00:00`、♪ 占位，点首张可播放卡后标题/歌手/封面与焦点卡一致、进度条 `max 12000`、时长 `00:12`、音频在播；上一首/下一首走完 6 步（含末首回首、首首回末）每步换曲、转墙、各发一次取流请求且三处信息一致；暂停保位与恢复、悬停时间 25%/50% 命中、5 次拖动（拖动中不 seek 不跳变、抬手提交）、静音与音量 40%、自动续播含循环均通过；播放条在信息条下方无重叠、落在视口内；`?fixture=2000` 视图不渲染播放条；控制台无错误，截图 `artifacts/playbar.png`。性能：拖动到 `seeked` 的 p95 与 max 均为 12ms（失败线 200ms）。评审发现并修复：播放条进度条与拖动圆点原用绿色渐变发光，与操作者此前在 S31、S33 两次要求的"绿色太丑、改细长白色玻璃条"冲突，改回与信息条一致的白色玻璃，播放按钮与音量滑块保留主题色；验证脚本把 512KB 的 base64 音频 src 写进结果 JSON（输出 506KB），而该字段未参与断言，截断为前 48 字符后输出降到 6KB。偏差：`probe app --scenario seek` 未单独实现，跳转延迟由 `playbar` 场景内的页面侧探针（捕获期 `pointerup` 到 `<audio>` 的 `seeked`）测量；`?fixture=2000` 无播放控制器故不渲染播放条；进度条自 S40 起为本地桩音频，真实取流播放仍由 S40 覆盖；本轮未跑 interrogate（额度原因沿用此前状态），停在合并前评审门等操作者过目。
 - 评审门：合并前操作者过目。
 - pstack：Feature。
 
