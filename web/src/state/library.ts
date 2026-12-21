@@ -212,7 +212,8 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     loadWall: async () => {
       const seq = ++wallSeq;
       const result = await fetchWallLibrary();
-      if (seq === wallSeq && result.ok) {
+      if (seq !== wallSeq) return;
+      if (result.ok) {
         set({ wallTracks: result.tracks, libraryTotal: result.total, wallLoaded: true });
         return;
       }
