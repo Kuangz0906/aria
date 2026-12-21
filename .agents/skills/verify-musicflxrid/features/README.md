@@ -45,3 +45,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Dev boot](./dev-boot.md) covers one-command dev launch, readiness, the scripted boot proof, probe reports and probe overhead.
 - [Vault](./vault.md) covers the encrypted credential vault in `data/vault/`, accounts across restart, the env-gated dev fake login, the corrupt-vault 500 and plaintext-free startup logs.
 - [QQ adapter](./qq-adapter.md) covers the `qq` provider registration, the loopback token-checked Python sidecar, the recorded contract suite, request throttling, error mapping, the operator-scan real contract and the latency bench.
+- [QR login](./qr-login.md) covers the topbar account entry, the bind modal, QR show latency, the six login states with expired refresh and network retry, auto-close on success, the vault write and the operator-scan real login.

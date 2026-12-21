@@ -1,6 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createHttpTransport } from './transport.ts';
@@ -76,20 +78,21 @@ export function spawnQqSidecar(options: SpawnQqSidecarOptions = {}): Promise<QqS
   const timeoutMs = options.timeoutMs ?? DEFAULT_START_TIMEOUT_MS;
   const token = randomBytes(16).toString('hex');
   const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
+  const venvPython =
+    process.platform === 'win32'
+      ? join(repoRoot, 'qq-bridge', '.venv', 'Scripts', 'python.exe')
+      : join(repoRoot, 'qq-bridge', '.venv', 'bin', 'python');
+  const scriptArgs = [
+    'qq-bridge/src/mfr_qq_sidecar.py',
+    '--port',
+    '0',
+    '--token',
+    token,
+    '--watch-stdin',
+  ];
   const child = spawn(
-    'uv',
-    [
-      'run',
-      '--project',
-      'qq-bridge',
-      'python',
-      'qq-bridge/src/mfr_qq_sidecar.py',
-      '--port',
-      '0',
-      '--token',
-      token,
-      '--watch-stdin',
-    ],
+    existsSync(venvPython) ? venvPython : 'uv',
+    existsSync(venvPython) ? scriptArgs : ['run', '--project', 'qq-bridge', 'python', ...scriptArgs],
     {
       cwd: repoRoot,
       shell: true,
@@ -185,4 +188,17 @@ export function createLazySidecarTransport(): QqTransport {
       return handle.transport.request(request);
     },
   };
+}
+
+let sharedSidecarTransport: QqTransport | null = null;
+
+export function getSharedSidecarTransport(): QqTransport {
+  if (sharedSidecarTransport === null) {
+    sharedSidecarTransport = createLazySidecarTransport();
+  }
+  return sharedSidecarTransport;
+}
+
+export async function warmQqSidecar(): Promise<void> {
+  await getSharedSidecarTransport().request({ method: 'GET', path: '/health' });
 }

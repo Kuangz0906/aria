@@ -36,6 +36,7 @@ export interface Vault {
   listAccounts(): Account[];
   getCredential(accountId: string): Credential | undefined;
   save(entry: VaultEntry): Promise<void>;
+  remove(accountId: string): Promise<void>;
 }
 
 const KEY_BYTES = 32;
@@ -164,10 +165,10 @@ function createVault(options: { entries: Map<string, VaultEntry>; key: Buffer; d
   const { entries, key, dataPath } = options;
   let writeChain: Promise<void> = Promise.resolve();
 
-  function persist(entry: VaultEntry): Promise<void> {
+  function persist(update: (next: Map<string, VaultEntry>) => void): Promise<void> {
     const run = writeChain.then(async () => {
       const next = new Map(entries);
-      next.set(entry.account.id, copyEntry(entry));
+      update(next);
       const snapshot = [...next.values()].map(copyEntry);
       await writeAtomic(dataPath, encryptEntries(snapshot, key));
       entries.clear();
@@ -190,7 +191,17 @@ function createVault(options: { entries: Map<string, VaultEntry>; key: Buffer; d
       return entries.get(accountId)?.credential;
     },
     save(entry) {
-      return persist(entry);
+      return persist((next) => {
+        next.set(entry.account.id, copyEntry(entry));
+      });
+    },
+    remove(accountId) {
+      if (!entries.has(accountId)) {
+        return Promise.resolve();
+      }
+      return persist((next) => {
+        next.delete(accountId);
+      });
     },
   };
 }
@@ -231,6 +242,9 @@ export function createBrokenVault(error: unknown): Vault {
       throw error;
     },
     async save() {
+      throw error;
+    },
+    async remove() {
       throw error;
     },
   };

@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Account, Lyrics, Playlist, Quality, Track } from '../../../../shared/src/index.ts';
 import type { Credential, LoginPollResult, ProviderAdapter, ProviderFailure, ProviderFault, StreamUrl } from '../types.ts';
 import { isProviderError, ProviderError } from '../types.ts';
-import { createLazySidecarTransport } from './sidecar.ts';
+import { getSharedSidecarTransport } from './sidecar.ts';
 import type { QqTransport, SidecarRequest, SidecarResponse } from './types.ts';
 import {
   parseLoginPoll,
@@ -49,7 +49,7 @@ function stripDomainPrefix(id: string): string {
 }
 
 export function createQqAdapter(options: QqAdapterOptions = {}): ProviderAdapter {
-  const transport = options.transport ?? createLazySidecarTransport();
+  const transport = options.transport ?? getSharedSidecarTransport();
   const fault = options.fault;
   const minIntervalMs = options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
   const now = options.now ?? Date.now;

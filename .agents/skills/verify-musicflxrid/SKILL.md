@@ -28,10 +28,14 @@ The harness is Node 22 plus Playwright from `devDependencies`, driving installed
 - `#server-status`, role `status`: connection text `正在连接本地服务`, `本地服务已连接`, or `本地服务未连接`.
 - `#probe-output`: JSON readout on pages opened with `?probe=1`; the same data is at `window.__probe.report()`.
 - `GET /api/health`: direct on 8787 or through the Vite proxy on 5173.
+- `button.account-entry`: topbar account entry (accessible name `账号` or `账号：<nickname>，<会员|普通>`); `.bind-modal` (role `dialog`, label `绑定音乐账号`), `button.bind-platform`, `img[data-qr="visible"]`, `[data-countdown]`, `button[aria-label="关闭"]`.
 
 Recipes:
 
 - Boot proof: `node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot`
+- QR show latency: `node .agents/skills/verify-musicflxrid/scripts/verify.mjs app --scenario qr-show`
+- QR six states (stubbed routes): `node .agents/skills/verify-musicflxrid/scripts/qr-states.mjs`
+- QR real scan (operator): `node .agents/skills/verify-musicflxrid/scripts/qr-real.mjs`
 - Probe boot report: `node tests/e2e/boot.mjs`
 - Probe overhead: `node tests/e2e/probe-overhead.mjs`
 - Build time: `node tests/e2e/build-time.mjs`
@@ -67,4 +71,7 @@ Ports 5173 and 8787 are fixed, so two instances cannot run side by side. Stop yo
 - `node tests/e2e/build-time.mjs` runs `npx vite build` from the repo root and prints `{ ok, buildMs, exitCode, timedOut }`, exits `0` or `1`. `buildMs` is wall time from spawn to exit.
 - `node .agents/skills/verify-musicflxrid/scripts/vault-check.mjs` starts the service on `127.0.0.1:8797` with a temp `MFR_DATA_DIR` and `MFR_DEV_FAKE_LOGIN=1`, runs fake login, checks the encrypted vault files and captured logs for plaintext, restarts without the dev route, and prints `{ ok, port, firstLoadMs, secondLoadMs, accountId, accountsAfterRestart, vaultFiles, ciphertextLeaksPlaintext, logLeaksPlaintext, devRouteDisabledAfterRestart }`, exits `0` or `1`. On failure it prints `{ ok: false, error }`.
 - `node .agents/skills/verify-musicflxrid/scripts/qq-check.mjs` spawns the Python sidecar on an ephemeral `127.0.0.1` port, checks 401 without the token and 200 with it, checks loopback-only listening, then starts the service on `127.0.0.1:8798` with a temp `MFR_DATA_DIR` and reads `/api/providers`. Prints `{ ok, sidecar: { port, unauthStatus, healthStatus, healthBody, loopbackOnly }, server: { port, providersStatus, providers, accountsStatus } }`, exits `0` or `1`.
+- `node .agents/skills/verify-musicflxrid/scripts/verify.mjs app --scenario qr-show` launches dev with a temp `MFR_DATA_DIR`, opens the account modal, picks QQ Music, and measures click to QR image load against the 2 second failure line. It also compares the temp data dir before the click and after closing the modal, and writes a redacted `artifacts/qr-show.png` (QR covered by a `二维码已脱敏` mask) only when every check passes. Prints `{ ok, scenario: "qr-show", qrShowMs, limitMs, credentialNoteVisible, countdownVisible, neteaseDisabled, modalClosed, dataUnchangedAfterCancel, vaultBinAbsent, evidence, evidenceExists }`, exits `0` or `1`.
+- `node .agents/skills/verify-musicflxrid/scripts/qr-states.mjs` stubs `/api/login/qr` routes to drive expired, refresh, scanned, auto-close, network failure, retry, Escape close and countdown expiry against a temp `MFR_DATA_DIR`. Prints `{ ok, expiredShown, refreshRescan, scannedOverlayShown, successAutoClosed, topbarNickname, topbarPlatformIcon, topbarAccessibleName, focusInModal, networkFailedShown, retryShown, escapeClosed, focusRestored, countdownExpired, dataUnchanged, evidence }`, writes `artifacts/qr-states-success.png`, exits `0` or `1`.
+- `node .agents/skills/verify-musicflxrid/scripts/qr-real.mjs` opens the real bind modal, writes the QR PNG to a temp directory, opens it with the OS viewer and waits up to 180 seconds for the operator to scan and confirm. Prints `{ ok, qrShowMs, loginSuccessMs, nicknameShown, avatarShown, vipShown, modalClosed, accountPersisted, vaultBinary, repoDataUnchanged, evidence }`, writes `artifacts/qr-real-success.png`, deletes the temp data directory, exits `0` or `1`.
 - `tests/e2e/lib/run-dev.mjs` is the shared module those scripts import. It is not run directly.
