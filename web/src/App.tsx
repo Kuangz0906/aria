@@ -21,6 +21,7 @@ const STATUS_TEXT: Record<Connection, string> = {
 const RETRY_MS = 500;
 
 export function App() {
+  const wallFixture = new URLSearchParams(window.location.search).get('fixture') === '2000';
   const [connection, setConnection] = useState<Connection>('connecting');
   const [accountPageOpen, setAccountPageOpen] = useState(false);
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
@@ -32,7 +33,7 @@ export function App() {
   useEffect(() => attachLoginAutoOpen(), []);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('fixture') !== '2000') return undefined;
+    if (!wallFixture) return undefined;
     const app = document.querySelector('.app');
     if (app === null) return undefined;
     const host = document.createElement('div');
@@ -72,15 +73,17 @@ export function App() {
   return (
     <div className="app">
       <div className="scene" aria-hidden="true" />
-      <header className="topbar">
-        <div className="topbar-actions">
-          <PlaylistEntry />
-          <AccountEntry onOpen={() => setAccountPageOpen(true)} />
-          <span id="server-status" role="status" className={`status status--${connection}`}>
-            {STATUS_TEXT[connection]}
-          </span>
-        </div>
-      </header>
+      {!wallFixture && (
+        <header className="topbar">
+          <div className="topbar-actions">
+            <PlaylistEntry />
+            <AccountEntry onOpen={() => setAccountPageOpen(true)} />
+            <span id="server-status" role="status" className={`status status--${connection}`}>
+              {STATUS_TEXT[connection]}
+            </span>
+          </div>
+        </header>
+      )}
       <AccountPage open={accountPageOpen} onClose={() => setAccountPageOpen(false)} />
       <BindModal />
       <PlaylistDrawer />

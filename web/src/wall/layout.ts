@@ -3,6 +3,7 @@ export interface WallTrack {
   title: string;
   artist: string;
   platform: 'qq' | 'netease';
+  coverUrl: string;
 }
 
 export interface WallPose {
@@ -42,8 +43,8 @@ const DEFAULTS = {
   rows: 5,
   cardWidth: 1,
   cardHeight: 1,
-  gap: 0.05,
-  rowGap: 0.05,
+  gap: 0,
+  rowGap: 0,
 };
 
 export function computeWallLayout(tracks: readonly WallTrack[], options: WallLayoutOptions = {}): WallLayout {

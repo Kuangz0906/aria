@@ -8,6 +8,7 @@ function tracks(count: number): WallTrack[] {
     title: `song-${index}`,
     artist: `artist-${index % 7}`,
     platform: 'qq' as const,
+    coverUrl: `https://example.com/${index}.jpg`,
   }));
 }
 
@@ -37,7 +38,8 @@ describe('computeWallLayout', () => {
     const chord = Math.hypot(second.x - first.x, second.z - first.z);
     expect(chord).toBeCloseTo(2 * layout.radius * Math.sin(layout.angularStep / 2), 10);
     expect(layout.radius * layout.angularStep).toBeCloseTo(layout.cardWidth + layout.gap, 6);
-    expect(layout.rowGap).toBe(0.05);
+    expect(layout.gap).toBe(0);
+    expect(layout.rowGap).toBe(0);
   });
 
   it('closes the ring after columns angular steps', () => {

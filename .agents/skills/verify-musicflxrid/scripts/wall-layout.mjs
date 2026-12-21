@@ -87,6 +87,8 @@ async function run() {
       if (message.type() !== 'error') return;
       const url = message.location()?.url ?? '';
       if (url.endsWith('/favicon.ico')) return;
+      // S31's fixture has dead cover URLs that the proxy rejects with 400.
+      if (url.includes('/api/cover') && message.text().includes('400')) return;
       result.consoleErrors.push(`${message.text()} ${url}`);
     });
     page.on('pageerror', (error) => result.consoleErrors.push(error.message));
