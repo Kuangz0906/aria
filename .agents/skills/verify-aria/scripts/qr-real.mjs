@@ -138,7 +138,7 @@ async function run() {
     result.avatarShown = (await entry.locator('img.account-entry__avatar').count()) === 1;
     result.vipShown = entryText.includes('会员') || entryText.includes('普通');
 
-    await page.screenshot({ path: join(repoRoot, '.agents/skills/verify-musicflxrid/artifacts/qr-real-success.png') });
+    await page.screenshot({ path: join(repoRoot, '.agents/skills/verify-aria/artifacts/qr-real-success.png') });
 
     const accounts = await page.evaluate(async () => {
       const res = await globalThis.fetch('/api/accounts');

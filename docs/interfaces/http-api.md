@@ -17,7 +17,7 @@
 
 ### `GET /api/health`
 
-- 200：`{ "status": "ok", "service": "musicflxrid" }`
+- 200：`{ "status": "ok", "service": "aria" }`
 - 保险箱或曲库损坏时仍返回 200；具体路由各自报 500。
 
 ### `GET /api/providers`

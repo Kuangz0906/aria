@@ -154,7 +154,7 @@ async function run() {
       result.libraryTracks = Array.isArray(parsed.tracks) ? parsed.tracks.length : null;
     }
 
-    await page.screenshot({ path: join(repoRoot, '.agents/skills/verify-musicflxrid/artifacts/playlist-real.png') });
+    await page.screenshot({ path: join(repoRoot, '.agents/skills/verify-aria/artifacts/playlist-real.png') });
     const repoDataAfter = await listFiles(repoDataDir);
     result.repoDataUnchanged = JSON.stringify(repoDataBefore) === JSON.stringify(repoDataAfter);
 

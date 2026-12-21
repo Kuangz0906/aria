@@ -14,14 +14,14 @@ The app shell is the page at `http://127.0.0.1:5173/`: a fixed topbar with the p
 - Open `http://127.0.0.1:5173/` in Chrome or Edge while dev is running.
 - Open `http://127.0.0.1:5173/?probe=1` to enable the probe overlay.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`; `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` exits `1`.
-- Run every command from the repo root `D:\MusicFlxRid`.
+- Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`; `node .agents/skills/verify-aria/scripts/doctor.mjs` exits `1`.
+- Run every command from the repo root `D:\Aria`.
 
-- **Brand and connected status.** Run `node .agents/skills/verify-musicflxrid/scripts/verify.mjs boot`. Exit code `0`; stdout JSON has `"ok": true` and `"status": "本地服务已连接"`; `artifacts/boot.png` shows the topbar with no brand text and the green status dot and text on the right.
+- **Brand and connected status.** Run `node .agents/skills/verify-aria/scripts/verify.mjs boot`. Exit code `0`; stdout JSON has `"ok": true` and `"status": "本地服务已连接"`; `artifacts/boot.png` shows the topbar with no brand text and the green status dot and text on the right.
 - **Status handle.** Inside that run the page element is `#server-status` with role `status`; the screenshot is taken only after its trimmed text equals `本地服务已连接`.
 - **Probe overlay.** Run `node tests/e2e/boot.mjs`. Exit code `0`; stdout JSON has `"ok": true`, `frames.count >= 30`, `frames.fps > 0`, and positive `boot.moduleLoadMs`, `boot.domContentLoadedMs`, `boot.loadEventMs`. The page measured is `http://127.0.0.1:5173/?probe=1`, where `#probe-output` shows the same report as JSON text.
 - **Disconnected then recovered.** Start only the web half with `npm run dev:web` in one terminal and open `http://127.0.0.1:5173/` in Chrome. `#server-status` reads `本地服务未连接`. Start the service in a second terminal with `npm run dev:server`; within about a second the same element reads `本地服务已连接`. Stop both terminals you started.

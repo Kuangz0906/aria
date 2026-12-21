@@ -1,5 +1,5 @@
 [project]
-name = "musicflxrid-qq-bridge"
+name = "aria-qq-bridge"
 version = "0.1.0"
 description = "QQ 音乐适配器：独立 Python 子进程，封装 qqmusic-api-python"
 requires-python = ">=3.10,<3.14"

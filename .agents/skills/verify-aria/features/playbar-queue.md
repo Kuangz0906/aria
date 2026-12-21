@@ -19,14 +19,14 @@ The live wall has a bottom floating playbar. It shows the cover thumbnail, title
 - Let a track end: the next track in the queue starts automatically and, after the last track, playback wraps to the first.
 - `?fixture=2000` has no playback controller and shows no playbar.
 
-## Driving it with verify-musicflxrid
+## Driving it with verify-aria
 
 Preconditions:
 
-- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - The script starts its own dev with a temp `MFR_DATA_DIR` and `MFR_DEV_FAKE_LOGIN=1`, stops only the tree it started, and needs no real account or vault data. It runs the fake QR login only (no import) and stubs `GET /api/library` with 5 tracks (`qq:pb-0..4`, index 2 unplayable, data-URL SVG covers, one 12 s data-URL WAV tone per track at 330–523 Hz) and `POST /api/tracks/*/stream`.
 
-- **Playbar, queue, seek latency and auto-next.** Run `node .agents/skills/verify-musicflxrid/scripts/verify.mjs app --scenario playbar`. Exit code `0`; one JSON line with `"ok": true`. The script reloads on `/`, waits for `trackCount: 5`, `cardCount: 120`, `coverLoaded >= 5` and labels, checks the idle playbar (`未播放`, empty artist, `播放`, previous/next disabled, slider `min 0/max 0/now 0/tabIndex 0`, `00:00`/`00:00`, `♪` placeholder, mute `静音`, volume `100`, zero audio elements) and that it sits below `.focusbar` without overlap, then real-mouse clicks the first visible playable card (index 1, `播放条测试 2`; in the 5-row layout index 0 is the bottom row hidden behind the playbar at 900 px height). It verifies the playbar title/artist equal the focus card and `.focusbar__title`, the cover `<img>` is loaded (`naturalWidth 128`), the pause label is `暂停`, previous/next are enabled, slider `max 12000`, `00:12` duration, and audio is unpaused. Then:
+- **Playbar, queue, seek latency and auto-next.** Run `node .agents/skills/verify-aria/scripts/verify.mjs app --scenario playbar`. Exit code `0`; one JSON line with `"ok": true`. The script reloads on `/`, waits for `trackCount: 5`, `cardCount: 120`, `coverLoaded >= 5` and labels, checks the idle playbar (`未播放`, empty artist, `播放`, previous/next disabled, slider `min 0/max 0/now 0/tabIndex 0`, `00:00`/`00:00`, `♪` placeholder, mute `静音`, volume `100`, zero audio elements) and that it sits below `.focusbar` without overlap, then real-mouse clicks the first visible playable card (index 1, `播放条测试 2`; in the 5-row layout index 0 is the bottom row hidden behind the playbar at 900 px height). It verifies the playbar title/artist equal the focus card and `.focusbar__title`, the cover `<img>` is loaded (`naturalWidth 128`), the pause label is `暂停`, previous/next are enabled, slider `max 12000`, `00:12` duration, and audio is unpaused. Then:
   - **Navigation:** the next/previous buttons walk `pb-3`, `pb-4`, `pb-0` (wrap), `pb-1`, then previous `pb-0`, `pb-4` (wrap); each step must change title, focusbar, `.wallProbe.focusIndex`/`focusTitle`, and send exactly one stream request for the expected id.
   - **Pause/resume:** pause shows `播放` and holds `audio.currentTime`; resume returns to `暂停` and `paused: false`.
   - **Hover time:** hovering at 0.25 and 0.5 shows `data-visible="true"` with `00:03` and `00:06`; leaving clears it.

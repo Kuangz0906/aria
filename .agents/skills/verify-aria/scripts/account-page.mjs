@@ -75,7 +75,7 @@ async function run() {
       { timeout: 15_000, polling: 50 },
     );
 
-    result.brandAbsent = (await page.getByText('MusicFlxRid', { exact: true }).count()) === 0;
+    result.brandAbsent = (await page.getByText('Aria', { exact: true }).count()) === 0;
     await page.locator('button.account-entry').click();
     await page.locator('.account-page').waitFor({ state: 'visible', timeout: 5000 });
     result.pageShown =

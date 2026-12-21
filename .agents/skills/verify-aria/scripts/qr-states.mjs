@@ -197,7 +197,7 @@ async function run() {
     result.topbarAccessibleName =
       accessibleName.includes(TEST_ACCOUNT.nickname) && accessibleName.includes('会员');
     result.evidence = 'artifacts/qr-states-success.png';
-    await page.screenshot({ path: join(process.cwd(), '.agents/skills/verify-musicflxrid/artifacts/qr-states-success.png') });
+    await page.screenshot({ path: join(process.cwd(), '.agents/skills/verify-aria/artifacts/qr-states-success.png') });
     await page.locator('button[aria-label="关闭歌单面板"]').click();
     await page.locator('.playlist-drawer').waitFor({ state: 'detached', timeout: 5000 });
 
