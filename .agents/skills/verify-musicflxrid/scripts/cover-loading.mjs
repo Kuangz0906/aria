@@ -115,13 +115,9 @@ async function run() {
     result.placeholderCount = state.placeholderCount;
     result.coverQueue = state.coverQueue;
 
-    // Drive input through the real slider so the probe records input latency, then read fps.
-    const slider = page.locator('input.wall-slider');
-    for (const value of [120, 150, 180, 210, 240]) {
-      await slider.evaluate((el, v) => {
-        el.value = String(v);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      }, value);
+    // Drive real keyboard input so the probe records input latency, then read fps.
+    for (let step = 0; step < 5; step += 1) {
+      await page.keyboard.press('ArrowRight');
       await page.waitForTimeout(120);
     }
     await page.waitForTimeout(1500);

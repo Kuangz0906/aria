@@ -116,44 +116,6 @@ function injectStyle(): HTMLStyleElement {
       text-overflow: ellipsis;
       text-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
     }
-    .wall-slider {
-      position: fixed;
-      bottom: 22px;
-      left: 22px;
-      z-index: 20;
-      width: 240px;
-      height: 3px;
-      margin: 0;
-      appearance: none;
-      background: rgb(226 232 240 / 0.16);
-      border: 1px solid rgb(226 232 240 / 0.12);
-      border-radius: 3px;
-      box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.04);
-      backdrop-filter: blur(4px);
-      cursor: pointer;
-      outline: none;
-    }
-    .wall-slider::-webkit-slider-thumb {
-      appearance: none;
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: rgb(241 245 249 / 0.72);
-      border: 1px solid rgb(255 255 255 / 0.55);
-      box-shadow: 0 0 8px rgb(226 232 240 / 0.35), inset 0 1px 1px rgb(255 255 255 / 0.7);
-    }
-    .wall-slider::-moz-range-thumb {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: rgb(241 245 249 / 0.72);
-      border: 1px solid rgb(255 255 255 / 0.55);
-      box-shadow: 0 0 8px rgb(226 232 240 / 0.35), inset 0 1px 1px rgb(255 255 255 / 0.7);
-    }
-    .wall-slider:focus-visible {
-      outline: 2px solid rgb(241 245 249 / 0.6);
-      outline-offset: 4px;
-    }
   `;
   document.head.appendChild(style);
   return style;
@@ -162,15 +124,6 @@ function injectStyle(): HTMLStyleElement {
 export function mountWall(container: HTMLElement, initialTracks: readonly WallTrack[]): WallProbe {
   const mountStartedAt = performance.now();
   const style = injectStyle();
-  const slider = document.createElement('input');
-  slider.type = 'range';
-  slider.className = 'wall-slider';
-  slider.min = '0';
-  slider.max = '359';
-  slider.step = '1';
-  slider.value = '0';
-  slider.setAttribute('aria-label', '旋转墙面');
-  container.appendChild(slider);
 
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
@@ -287,7 +240,6 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
   function applyRotationToUi(radians: number): void {
     const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
     probe.angle = degrees;
-    slider.value = String(degrees);
     pumpIfAngleChanged();
   }
 
@@ -387,7 +339,6 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
     cards.group.rotation.y = preservedRotation;
     const degrees = ((Math.round((preservedRotation * 180) / Math.PI) % 360) + 360) % 360;
     probe.angle = degrees;
-    slider.value = String(degrees);
 
     probe.trackCount = trackCount;
     probe.fillCount = layout.poses.length - trackCount;
@@ -431,7 +382,6 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
       const radians = (degrees * Math.PI) / 180;
       cards.group.rotation.y = radians;
       probe.angle = degrees;
-      slider.value = String(degrees);
       pumpIfAngleChanged();
       setFocusAt(nearestFocusIndex(radians), false);
     },
@@ -453,11 +403,9 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
       pending = 0;
       probe.coverQueue = 0;
       labels.dispose();
-      slider.removeEventListener('input', onSlider);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
-      slider.remove();
       if (hasWall) {
         scene.remove(cards.group);
         atlas.dispose();
@@ -469,10 +417,6 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
       if (window.__wallProbe === probe) delete window.__wallProbe;
     },
   };
-
-  function onSlider(): void {
-    probe.setAngle(Number(slider.value));
-  }
 
   function onResize(): void {
     const nextWidth = container.clientWidth || window.innerWidth;
@@ -506,7 +450,6 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
   }
 
   rebuildTracks(initialTracks, true);
-  slider.addEventListener('input', onSlider);
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);

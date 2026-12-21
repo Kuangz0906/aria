@@ -64,8 +64,8 @@ async function run() {
     fps: null,
     fpsLimit: FPS_LIMIT,
     coverage: {},
-    angleViaSlider: null,
-    sliderLabel: null,
+    angleViaProbe: null,
+    sliderAbsent: false,
     rippleTime: null,
     consoleErrors: [],
     evidence: ANGLES.map((angle) => `artifacts/wall-${angle}.png`),
@@ -103,7 +103,7 @@ async function run() {
     );
     result.buildMs = await page.evaluate(() => globalThis.window.__wallProbe?.buildMs ?? null);
     result.cardCount = await page.evaluate(() => globalThis.window.__wallProbe?.cardCount ?? null);
-    result.sliderLabel = await page.locator('input.wall-slider').getAttribute('aria-label');
+    result.sliderAbsent = (await page.locator('input.wall-slider').count()) === 0;
 
     await page.waitForTimeout(3000);
     const report = await page.evaluate(() => globalThis.window.__probe?.report() ?? null);
@@ -117,11 +117,8 @@ async function run() {
       await page.screenshot({ path: join(artifactsDir, `wall-${angle}.png`) });
     }
 
-    await page.locator('input.wall-slider').evaluate((slider) => {
-      slider.value = '45';
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    result.angleViaSlider = await page.evaluate(() => globalThis.window.__wallProbe?.angle ?? null);
+    await page.evaluate(() => globalThis.window.__wallProbe?.setAngle(45));
+    result.angleViaProbe = await page.evaluate(() => globalThis.window.__wallProbe?.angle ?? null);
 
     await page.mouse.click(640, 400);
     await page.waitForTimeout(80);
@@ -135,8 +132,8 @@ async function run() {
       result.fps !== null &&
       result.fps >= FPS_LIMIT &&
       ANGLES.every((angle) => (result.coverage[angle] ?? 0) >= MIN_COVERAGE) &&
-      result.angleViaSlider === 45 &&
-      result.sliderLabel === '旋转墙面' &&
+      result.angleViaProbe === 45 &&
+      result.sliderAbsent &&
       result.rippleTime !== null &&
       result.rippleTime < 0.5 &&
       result.consoleErrors.length === 0 &&

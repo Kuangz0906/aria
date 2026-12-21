@@ -74,8 +74,8 @@ async function run() {
     focusArtist: null,
     focusTitleMatchesProbe: false,
     outlineVisible: false,
-    sliderFocusMoved: false,
-    sliderFocusAligned: false,
+    angleFocusMoved: false,
+    angleFocusAligned: false,
     progressRole: null,
     progressLabel: null,
     centreLuminance: null,
@@ -148,10 +148,10 @@ async function run() {
     const after = await page.evaluate(() => globalThis.window.__wallProbe?.focusIndex ?? null);
     result.focusMoved = after !== null && before !== null && after !== before;
 
-    const sliderBefore = await page.evaluate(() => globalThis.window.__wallProbe?.focusIndex ?? null);
+    const angleBefore = await page.evaluate(() => globalThis.window.__wallProbe?.focusIndex ?? null);
     await page.evaluate(() => globalThis.window.__wallProbe?.setAngle(45));
     await page.waitForTimeout(250);
-    const sliderState = await page.evaluate(() => {
+    const angleState = await page.evaluate(() => {
       const wall = globalThis.window.__wallProbe;
       return {
         index: wall?.focusIndex ?? null,
@@ -160,14 +160,14 @@ async function run() {
         title: wall?.focusTitle ?? null,
       };
     });
-    result.sliderFocusMoved = sliderState.index !== null && sliderState.index !== sliderBefore;
+    result.angleFocusMoved = angleState.index !== null && angleState.index !== angleBefore;
     const twoPi = Math.PI * 2;
-    const delta = ((sliderState.angle - Math.PI / 4 + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
-    result.sliderFocusAligned =
-      sliderState.index !== null &&
+    const delta = ((angleState.angle - Math.PI / 4 + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
+    result.angleFocusAligned =
+      angleState.index !== null &&
       Math.abs(delta) < 0.02 &&
-      sliderState.outlined &&
-      sliderState.title !== null && sliderState.title.length > 0;
+      angleState.outlined &&
+      angleState.title !== null && angleState.title.length > 0;
 
     const report = await page.evaluate(() => globalThis.window.__probe?.report() ?? null);
     result.fps = report?.frames?.fps ?? null;
@@ -186,8 +186,8 @@ async function run() {
       result.progressLabel === '播放进度' &&
       result.dimmingHolds &&
       result.focusMoved &&
-      result.sliderFocusMoved &&
-      result.sliderFocusAligned &&
+      result.angleFocusMoved &&
+      result.angleFocusAligned &&
       result.fps !== null && result.fps >= FPS_LIMIT &&
       result.consoleErrors.length === 0 &&
       result.evidenceExists;
