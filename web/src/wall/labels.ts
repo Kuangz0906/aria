@@ -31,7 +31,6 @@ export interface WallLabels {
 
 interface LabelElements {
   root: HTMLDivElement;
-  badge: HTMLDivElement;
   title: HTMLDivElement;
   artist: HTMLDivElement;
 }
@@ -56,8 +55,6 @@ function createLabelElement(): LabelElements {
   root.setAttribute('aria-hidden', 'true');
   root.style.display = 'none';
 
-  const badge = document.createElement('div');
-  badge.className = 'wall-card-label__badge';
   const meta = document.createElement('div');
   meta.className = 'wall-card-label__meta';
   const title = document.createElement('div');
@@ -65,8 +62,8 @@ function createLabelElement(): LabelElements {
   const artist = document.createElement('div');
   artist.className = 'wall-card-label__artist';
   meta.append(title, artist);
-  root.append(badge, meta);
-  return { root, badge, title, artist };
+  root.append(meta);
+  return { root, title, artist };
 }
 
 function matrix3dForQuad(points: [Point, Point, Point, Point]): string {
@@ -298,11 +295,6 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       const item = ensureElement(index);
       const indexText = String(pose.index);
       if (item.root.dataset.index !== indexText) item.root.dataset.index = indexText;
-      if (item.root.dataset.platform !== track.platform) item.root.dataset.platform = track.platform;
-      const badgeClass = `wall-card-label__badge wall-card-label__badge--${track.platform}`;
-      if (item.badge.className !== badgeClass) item.badge.className = badgeClass;
-      const badgeText = track.platform === 'qq' ? 'QQ' : '云';
-      if (item.badge.textContent !== badgeText) item.badge.textContent = badgeText;
       if (item.title.textContent !== track.title) item.title.textContent = track.title;
       if (item.artist.textContent !== track.artist) item.artist.textContent = track.artist;
       item.root.style.transform = matrix3dForQuad(points);

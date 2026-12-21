@@ -84,22 +84,6 @@ function injectStyle(): HTMLStyleElement {
       backface-visibility: hidden;
       will-change: transform, opacity;
     }
-    .wall-card-label__badge {
-      position: absolute;
-      top: 14px;
-      right: 14px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
-      color: rgb(255 255 255 / 0.96);
-      font-size: 14px;
-      font-weight: 700;
-      line-height: 1.15;
-      letter-spacing: 0.02em;
-      text-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
-    }
-    .wall-card-label__badge--qq { background: rgb(22 163 74 / 0.94); }
-    .wall-card-label__badge--netease { background: rgb(220 38 38 / 0.94); }
     .wall-card-label__meta {
       position: absolute;
       right: 14px;

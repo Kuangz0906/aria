@@ -65,7 +65,7 @@ async function run() {
     labelsVisible: null,
     labelTitle: null,
     labelArtist: null,
-    labelBadge: null,
+    badgeAbsent: false,
     labelEllipsis: false,
     labelGradient: false,
     titleMatchesLibrary: false,
@@ -202,7 +202,6 @@ async function run() {
       }
       const title = sample.querySelector('.wall-card-label__title');
       const artist = sample.querySelector('.wall-card-label__artist');
-      const badge = sample.querySelector('.wall-card-label__badge');
       const style = globalThis.getComputedStyle(sample);
       const titleStyle = title instanceof HTMLElement ? globalThis.getComputedStyle(title) : null;
       return {
@@ -213,8 +212,7 @@ async function run() {
         labelsVisible: visible.length,
         title: title?.textContent ?? null,
         artist: artist?.textContent ?? null,
-        badge: badge?.textContent ?? null,
-        platform: sample.getAttribute('data-platform'),
+        badgeAbsent: globalThis.document.querySelector('.wall-card-label__badge') === null,
         ellipsis: titleStyle?.textOverflow === 'ellipsis' && titleStyle.whiteSpace === 'nowrap',
         gradient: style.backgroundImage.includes('linear-gradient'),
       };
@@ -225,7 +223,7 @@ async function run() {
     result.labelsVisible = wall.labelsVisible;
     result.labelTitle = wall.title ?? null;
     result.labelArtist = wall.artist ?? null;
-    result.labelBadge = wall.badge ?? null;
+    result.badgeAbsent = wall.badgeAbsent === true;
     result.labelEllipsis = wall.ellipsis === true;
     result.labelGradient = wall.gradient === true;
     result.titleMatchesLibrary =
@@ -253,7 +251,7 @@ async function run() {
       result.labelsVisible >= 1 &&
       result.labelTitle !== null &&
       result.labelArtist !== null &&
-      result.labelBadge === 'QQ' &&
+      result.badgeAbsent &&
       result.labelEllipsis &&
       result.labelGradient &&
       result.titleMatchesLibrary &&
