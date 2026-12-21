@@ -185,6 +185,13 @@ def resolve_quality(song: Any, requested: str, track_id: str | None = None) -> s
     raise unplayable_failure(target_id)
 
 
+def is_playable(song: Any) -> bool:
+    """曲目可播放：状态正常且至少有一档音质文件。曲目列表与取流共用这一条规则。"""
+    return getattr(song, "status", None) == 0 and any(
+        _file_size(song, size_field) > 0 for _, _, size_field in LEVELS
+    )
+
+
 def track_payload(song: Any, order: int) -> dict[str, Any]:
     """把库里的 Song 变成契约里的曲目对象。"""
     singers = getattr(song, "singer", None) or []
@@ -196,9 +203,7 @@ def track_payload(song: Any, order: int) -> dict[str, Any]:
     if not artists:
         artists = [FALLBACK_ARTIST]
     album = getattr(song, "album", None)
-    playable = getattr(song, "status", None) == 0 and any(
-        _file_size(song, size_field) > 0 for _, _, size_field in LEVELS
-    )
+    playable = is_playable(song)
     return {
         "remoteId": song.mid,
         "name": song.name,
@@ -461,6 +466,8 @@ def create_app() -> FastAPI:
         detail = await _call(client.execute(client.song.get_detail(track_id)))
         song = getattr(detail, "track", None)
         if song is None or not getattr(song, "mid", ""):
+            raise unplayable_failure(track_id)
+        if not is_playable(song):
             raise unplayable_failure(track_id)
         level = resolve_quality(song, requested, track_id)
         file_type = FILE_TYPE_BY_LEVEL[level]

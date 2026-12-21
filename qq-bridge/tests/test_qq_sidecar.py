@@ -100,6 +100,12 @@ class TrackPayloadTest(unittest.TestCase):
         self.assertFalse(sidecar.track_payload(self.make_song(status=1), order=0)["playable"])
         self.assertFalse(sidecar.track_payload(self.make_song(file=make_file()), order=0)["playable"])
 
+    def test_is_playable_matches_the_listing_rule(self):
+        self.assertTrue(sidecar.is_playable(self.make_song()))
+        self.assertFalse(sidecar.is_playable(self.make_song(status=1)))
+        self.assertFalse(sidecar.is_playable(self.make_song(file=make_file())))
+        self.assertFalse(sidecar.is_playable(self.make_song(file=make_file(mp3_320=1), status=-1)))
+
     def test_artists_fall_back_when_no_names(self):
         for singers in ([], [SimpleNamespace(name="")], [SimpleNamespace(name="  ")]):
             with self.subTest(singers=singers):
