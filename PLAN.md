@@ -467,13 +467,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S33 真实曲库上墙、补位与空状态 ★
 
-- [ ] 依赖：S31、S32、S22、S21。分支 `s33/wall-live-data`，自 `main`。
-- [ ] 只改：`web/src/wall/data.ts`、`web/src/wall/fill.ts`、`web/src/state/library.ts`
-- [ ] 唯一改动：墙改由 `/api/library` 驱动。卡片是正方形封面，底部渐变遮罩上显示歌名与歌手，超长省略，右上角有平台角标。导入进行中，墙随已入库的部分增长。歌曲不满一圈时用暗化的装饰唱片补位。未绑定账号时显示暗色装饰墙和"绑定音乐账号"引导卡，点击进入 S21 的弹窗。
-- [ ] 可见结果：新用户首次打开看到引导卡。导入后墙上是自己的歌。
-- [ ] 单元：补位数量的计算。
-- [ ] 实机：无账号时点引导卡，进入绑定。导入一个歌单后，墙上歌曲数等于曲库数。
-- [ ] 性能：指标是 2000 首真实封面下的帧率。探针是 `probe fps --scenario sweep`。基线是 S05 的真实封面组。失败线是低于 55 FPS。
+- [x] 依赖：S31、S32、S22、S21。分支 `s33/wall-live-data`，自 `main`。
+- [x] 只改：`web/src/wall/data.ts`、`web/src/wall/fill.ts`、`web/src/state/library.ts`
+- [x] 唯一改动：墙改由 `/api/library` 驱动。卡片是正方形封面，底部渐变遮罩上显示歌名与歌手，超长省略，右上角有平台角标。导入进行中，墙随已入库的部分增长。歌曲不满一圈时用暗化的装饰唱片补位。未绑定账号时显示暗色装饰墙和"绑定音乐账号"引导卡，点击进入 S21 的弹窗。
+- [x] 可见结果：新用户首次打开看到引导卡。导入后墙上是自己的歌。
+- [x] 单元：补位数量的计算。
+- [x] 实机：无账号时点引导卡，进入绑定。导入一个歌单后，墙上歌曲数等于曲库数。
+- [x] 性能：指标是 2000 首真实封面下的帧率。探针是 `probe fps --scenario sweep`。基线是 S05 的真实封面组。失败线是低于 55 FPS。
+- 证据（2026-12-21）：分支 `s33/wall-live-data`，按依赖规则叠在尚未合并的 `s32/focus-card` 上（`d932293` 是下层），停在评审门等操作者过目；未合并，也未改动 `main`。实现由主代理按 S33 接口文档（`docs/interfaces/http-api.md`、`docs/interfaces/wall-live-data.md`，提交 `dbec96d`）分切片完成，评审时补修缺陷。越界文件（不在"只改"清单）：`web/src/App.tsx` 与 `web/src/app.css`（真实墙挂载、未绑定引导卡与样式）、`web/src/state/accounts.ts` 与两个 store 单测（`loaded` 标记、墙快照并发序）、`web/src/wall/scene.ts`（真实曲库重建、最小列数补位、探针扩展、封面加载窗口与并发）、`web/src/wall/labels.ts`（DOM 投影标签与遮挡）、`web/src/wall/cards.ts`、`web/src/wall/texture.ts`、`web/src/wall/load-queue.ts` 与其单测、`web/src/wall/layout.ts` 与其单测（`?fixture=2000` 的挂签）、`docs/interfaces/**`、项目验证 skill（`wall-live.mjs`、`wall-sweep.mjs`、`features/wall-live-data.md`、相关脚本与截图）。单元：`npm run check` 退出 0（vitest 269 通过 / 10 跳过，Python 82，Node 28），新增 `fill.test.ts` 3 例（补位与最小列数，含 8 组边界用例）、`data.test.ts` 9 例、`library.test.ts` 增补与 `load-queue.test.ts` 的加载窗口裁剪 1 例。实机：`wall-live.mjs` 在真实 Chrome 用临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，无账号时读到引导卡 `绑定音乐账号`、空墙 0 首 / 120 张补位 / 120 卡、无标签，点引导卡打开绑定弹窗，假登录关闭弹窗并自动弹出歌单抽屉，导入 `qq:pl-commute` 后曲库与墙均为 3 首、补位 117、总卡 120，投影标签标题/歌手/`QQ` 角标、单行省略与底部渐变均通过，截图 `artifacts/wall-live-guide.png` 与 `artifacts/wall-live.png`；`wall-sweep.mjs` 在 `?fixture=2000&probe=1` 旋转 360° 8 秒：`sweepFrames: 606`、`fps: 75.51`、`reportFps: 65.46`、`coverLoaded: 256`、`coverFailed: 91`、`placeholderCount: 1744`、`labelCount: 29`、`buildMs: 97`（失败线 55）；`wall-layout.mjs` `buildMs: 97.2`、`fps: 143.99`、四角度 coverage 均 1；`cover-loading.mjs` `coverLoaded: 256`、`coverFailed: 37`、`placeholderCount: 1744`、加载期 `fps: 110.49`、稳态 `144.02`、输入 p50/p95 均 0ms；`focus-card.mjs` 中心/侧边亮度 `117.05 / 48.97`、`fps: 138.91`；`verify.mjs boot`、`qr-show`（1548ms < 2000ms）、`playlist`（导入 3 首，`曲库共 3 首`）、`importing`（`fps: 111.92`、`曲库共 42 首`）全部通过。评审发现并修复的缺陷：第一，S33 把音符层放到封面后并停掉被驱逐卡片的淡入后，暴露出 S31 的图集驱逐缺陷——加载泵把整圈 2000 张都排进队列，256 槽 LRU 反过来驱逐最先加载的正面卡片，导致可见墙全是占位，焦点卡亮度对比失效（`focus-card.mjs` 中心 125.17 vs 侧边 121.39）；改为每批只请求视野 ±20 列（41 列 × 5 行 = 205 卡 < 256 槽），`atlas.assign` 返回被驱逐索引并由场景从 `loaded` 移除，随后可见卡片保持已加载封面，`focus-card.mjs` 与 `wall-sweep.png` 均恢复真实封面；第二，同一切片下把封面并发从 4 降到 2，因为 S33 的 `inFlight` 去重使真实并发生效且夹具 SVG 解码在并发 4 时加载期帧率掉到 33–36，并发 2 时加载期 110.49、全扫 75.51；第三，DOM 标签会盖在放大的焦点卡上，加入 SAT 四边形重叠检测隐藏被焦点卡遮挡的标签；第四，`loadWall` 旧响应会覆盖新墙快照，加序号守卫；第五，`verify.mjs` 的歌单进度条定位在焦点卡信息条出现后匹配到两个 `role="progressbar"`，改为 `.import-progress__bar` 并补齐 `importing` 场景的完整曲目桩。偏差：S05 真实封面基线从未落地，2000 首性能以 S30/S31 墙帧率与失败线 55 对照；`probe fps --scenario sweep` 命令行探针仍未实现，用 `window.__wallProbe` 与 `?probe=1` 取数；本轮未跑 arena 跨厂商评审（`~/.agents/pstack-models.md` 各角色均为 `inherit-parent`，arena 不能运行）也未跑 interrogate；S32 与本切片都尚未合并，等操作者评审后按顺序 rebase 合并。
 - 评审门：合并前操作者过目。
 - pstack：Feature。
 
