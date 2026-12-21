@@ -19,7 +19,7 @@ The local service answers `GET /api/health` with a JSON body stating that it is 
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`.
+- Run every command from the repo root `D:\MusicFlxRid`.
 - Either no instance is running (for the launch command below) or one you started is already running (for the doctor and curl commands).
 
 - **Doctor check on a running instance.** Run `node .agents/skills/verify-aria/scripts/doctor.mjs`. Exit code `0`; stdout JSON has `"ok": true`, `listeners.web` equals `["127.0.0.1:5173"]`, `listeners.server` equals `["127.0.0.1:8787"]`, and `health.statusCode` is `200` with `health.body` equal to `{"status":"ok","service":"aria"}`. With nothing running the same command exits `1`, `"ok": false`, `health.body` is `null`, and `reasons` names the missing listeners.

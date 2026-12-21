@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { parallaxAngles, smoothAngles } from './camera.ts';
+import type { CameraAngles, ParallaxIntensity, ParallaxOffset } from './camera.ts';
 import { createCards } from './cards.ts';
 import type { WallCards } from './cards.ts';
 import { minimumWallColumns } from './fill.ts';
@@ -7,6 +9,7 @@ import { createWallLabels } from './labels.ts';
 import { computeWallLayout } from './layout.ts';
 import type { WallLayout, WallTrack } from './layout.ts';
 import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.ts';
+import { attachPointerParallax } from './input.ts';
 import { pickInstance } from './pick.ts';
 import type { WallPick } from './pick.ts';
 import { coverSourceUrl, createCoverAtlas } from './texture.ts';
@@ -22,6 +25,7 @@ export interface FocusInfo {
 
 export interface MountWallOptions {
   onPick?: (pick: WallPick) => void;
+  parallaxIntensity?: number;
 }
 
 export interface WallProbe {
@@ -42,6 +46,11 @@ export interface WallProbe {
   focusArtist: string;
   focusAngle: number;
   focusOutlined: boolean;
+  parallaxYaw: number;
+  parallaxPitch: number;
+  parallaxIntensity: number;
+  setParallaxIntensity: (intensity: ParallaxIntensity) => void;
+  setPointer: (offset: ParallaxOffset) => void;
   setAngle: (degrees: number) => void;
   setTracks: (tracks: readonly WallTrack[]) => void;
   dispose: () => void;
@@ -173,6 +182,12 @@ export function mountWall(
   let lastAtlasFlushAt = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  const baseQuaternion = new THREE.Quaternion();
+  const parallaxQuaternion = new THREE.Quaternion();
+  const parallaxEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  let targetOffset: ParallaxOffset = { x: 0, y: 0 };
+  let currentAngles: CameraAngles = { yaw: 0, pitch: 0 };
+  let parallaxIntensity = options.parallaxIntensity ?? 1;
 
   function countPlaceholders(): number {
     let count = 0;
@@ -251,6 +266,29 @@ export function mountWall(
     const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
     probe.angle = degrees;
     pumpIfAngleChanged();
+  }
+
+  function applyParallax(deltaMs: number): void {
+    if (parallaxIntensity === 0) {
+      currentAngles = { yaw: 0, pitch: 0 };
+    } else {
+      const target = parallaxAngles(targetOffset, parallaxIntensity);
+      currentAngles = smoothAngles(currentAngles, target, deltaMs);
+    }
+    parallaxEuler.set(currentAngles.pitch, currentAngles.yaw, 0);
+    parallaxQuaternion.setFromEuler(parallaxEuler);
+    camera.quaternion.copy(baseQuaternion).multiply(parallaxQuaternion);
+    camera.updateMatrixWorld();
+    probe.parallaxYaw = currentAngles.yaw;
+    probe.parallaxPitch = currentAngles.pitch;
+  }
+
+  function onPointerMove(offset: ParallaxOffset): void {
+    targetOffset = offset;
+  }
+
+  function onPointerLeave(): void {
+    targetOffset = { x: 0, y: 0 };
   }
 
   function nearestFocusIndex(angle: number): number {
@@ -344,6 +382,7 @@ export function mountWall(
     camera.position.set(0, 0, -layout.radius + 3.2);
     camera.lookAt(0, 0, -layout.radius);
     camera.rotateX(-0.03);
+    baseQuaternion.copy(camera.quaternion);
     camera.updateMatrixWorld();
 
     cards.group.rotation.y = preservedRotation;
@@ -388,6 +427,16 @@ export function mountWall(
     focusArtist: '',
     focusAngle: 0,
     focusOutlined: false,
+    parallaxYaw: 0,
+    parallaxPitch: 0,
+    parallaxIntensity: parallaxIntensity,
+    setParallaxIntensity(intensity: ParallaxIntensity): void {
+      parallaxIntensity = intensity;
+      probe.parallaxIntensity = intensity;
+    },
+    setPointer(offset: ParallaxOffset): void {
+      onPointerMove(offset);
+    },
     setAngle(degrees: number) {
       const radians = (degrees * Math.PI) / 180;
       cards.group.rotation.y = radians;
@@ -413,6 +462,7 @@ export function mountWall(
       pending = 0;
       probe.coverQueue = 0;
       labels.dispose();
+      detachParallax();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
@@ -465,6 +515,7 @@ export function mountWall(
   }
 
   rebuildTracks(initialTracks, true);
+  const detachParallax = attachPointerParallax(renderer.domElement, onPointerMove, onPointerLeave);
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);
@@ -489,6 +540,7 @@ export function mountWall(
       atlas.flush();
       lastAtlasFlushAt = now;
     }
+    applyParallax(deltaMs);
     renderer.render(scene, camera);
     frameHandle = requestAnimationFrame(frame);
   };

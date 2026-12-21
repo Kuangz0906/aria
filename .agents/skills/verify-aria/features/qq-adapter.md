@@ -24,7 +24,7 @@ The local service registers a `qq` provider adapter that implements the same pro
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, and `uv` available for the Python sidecar.
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, and `uv` available for the Python sidecar.
 - Port `127.0.0.1:8798` is free and no stale sidecar listener remains. The script uses a temp `MFR_DATA_DIR` and never touches repo `data/`.
 - `qq-check.mjs` needs no login. `test:qq-real` needs the operator, the mobile QQ app, and network access to QQ Music.
 

@@ -21,7 +21,7 @@ With `?fixture=2000` the app fills the viewport with a closed cylindrical wall o
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - The script starts its own dev with a temp `MFR_DATA_DIR`, needs no login or vault data, and stops only the tree it started.
 
 - **Build, frame rate and 360 degrees.** Run `node .agents/skills/verify-aria/scripts/wall-layout.mjs`. Exit code `0`; one JSON line with `"ok": true`, `buildMs <= 500`, `cardCount: 2000`, `fps >= 55`, `coverage` values at 0/90/180/270 degrees all `>= 0.12`, `angleViaProbe: 45`, `sliderAbsent: true`, `rippleTime < 0.5` after a click, `consoleErrors: []` and four `evidence` paths. The script samples 320×200 pixels drawn from the WebGL canvas and counts pixels brighter than the background; roughly 0.95 coverage means the wall fills the viewport at every sampled angle. Screenshots `artifacts/wall-0.png`, `wall-90.png`, `wall-180.png` and `wall-270.png` show the same full wall with different cards in front, song titles and the edge vignette. The measured run printed `buildMs: 87.8`, `fps: 143.98`, coverage `0.955` at all four angles and `rippleTime: 0.097` after the click.

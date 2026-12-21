@@ -4,7 +4,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Repo root is `D:\Aria`; Node is 22 or newer; `node_modules/` is installed. The scripts use the local `playwright` package and system Chrome, falling back to Edge.
+- Repo root is `D:\MusicFlxRid`; Node is 22 or newer; `node_modules/` is installed. The scripts use the local `playwright` package and system Chrome, falling back to Edge.
 - Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`. Before launch, `node .agents/skills/verify-aria/scripts/doctor.mjs` exits `1` with `ok: false` and empty `listeners`.
 - The scripts launch `npm run dev` themselves and stop that process tree before exiting. Drive only the instance your run started.
 - `data/` may stay empty; the app shell, health endpoint and probe need no seed data, login or vault.
@@ -55,3 +55,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Wall live data](./wall-live-data.md) covers the live `/api/library` wall, minimum decorative fill, the unbound `绑定音乐账号` guide card, projected title/artist labels, live growth during import, and the 2000-cover sweep frame rate.
 - [Stream playback](./stream-play.md) covers `POST /api/tracks/:id/stream` URL caching until expiry, click-to-focus-and-play on playable cards, the hidden audio element and playback state events, greyed unplayable cards with the `该歌曲不可播放` notice, and click-to-sound latency.
 - [Playbar and queue](./playbar-queue.md) covers the bottom floating playbar (cover, title/artist, progress drag with hover time, play/pause, previous/next, mute, volume), the rotated wrapping playable queue, auto-next on track end, focus sync with the wall and focus strip, seek commit latency and the fixture hidden state.
+- [Look-around parallax](./parallax.md) covers pointer-driven camera yaw and pitch, frame-rate-independent smoothing, the four intensity levels with a hard-zero off state, settling after the pointer stops, and sweep frame rate.

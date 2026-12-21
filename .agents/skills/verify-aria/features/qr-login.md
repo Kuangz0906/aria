@@ -26,7 +26,7 @@ The topbar account entry opens a bind modal where the user picks a platform, see
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - `verify.mjs app --scenario qr-show` and `qr-states.mjs` use a temp `MFR_DATA_DIR` and never touch repo `data/`.
 - `qr-real.mjs` needs the operator, the mobile QQ app, and network access to QQ Music; it uses a temp `MFR_DATA_DIR` and opens the QR PNG from that temp directory.
 

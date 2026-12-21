@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchHealth } from './api/health.ts';
 import { useAccountsStore } from './state/accounts.ts';
 import { useLibraryStore } from './state/library.ts';
+import { useSettingsStore } from './state/settings.ts';
 import { AccountEntry } from './ui/account/AccountEntry.tsx';
 import { AccountPage } from './ui/account/AccountPage.tsx';
 import { BindModal } from './ui/account/BindModal.tsx';
@@ -43,6 +44,7 @@ export function App() {
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
   const accounts = useAccountsStore((state) => state.accounts);
+  const parallaxIntensity = useSettingsStore((state) => state.parallaxIntensity);
   const accountsLoaded = useAccountsStore((state) => state.loaded);
   const openBind = useAccountsStore((state) => state.openBind);
   const wallTracks = useLibraryStore((state) => state.wallTracks);
@@ -126,7 +128,7 @@ export function App() {
     app.prepend(host);
     const initialTracks = wallFixture ? FIXTURE_2000 : EMPTY_TRACKS;
     let controller: PlaybackController | null = null;
-    let options: MountWallOptions = {};
+    let options: MountWallOptions = { parallaxIntensity };
     if (!wallFixture) {
       controller = createPlaybackController();
       const playback = controller;
@@ -156,6 +158,10 @@ export function App() {
       host.remove();
     };
   }, [wallFixture, showNotice]);
+
+  useEffect(() => {
+    probeRef.current?.setParallaxIntensity(parallaxIntensity);
+  }, [parallaxIntensity]);
 
   useEffect(() => {
     controller?.setScope(visibleTracks);

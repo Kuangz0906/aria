@@ -19,7 +19,7 @@ The app shell is the page at `http://127.0.0.1:5173/`: a fixed topbar with the p
 Preconditions:
 
 - Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`; `node .agents/skills/verify-aria/scripts/doctor.mjs` exits `1`.
-- Run every command from the repo root `D:\Aria`.
+- Run every command from the repo root `D:\MusicFlxRid`.
 
 - **Brand and connected status.** Run `node .agents/skills/verify-aria/scripts/verify.mjs boot`. Exit code `0`; stdout JSON has `"ok": true` and `"status": "本地服务已连接"`; `artifacts/boot.png` shows the topbar with no brand text and the green status dot and text on the right.
 - **Status handle.** Inside that run the page element is `#server-status` with role `status`; the screenshot is taken only after its trimmed text equals `本地服务已连接`.

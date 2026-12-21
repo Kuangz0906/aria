@@ -23,7 +23,7 @@ The local service keeps signed-in accounts and their credentials in an encrypted
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`; Node 22 or newer and `node_modules/` installed.
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer and `node_modules/` installed.
 - Port `127.0.0.1:8797` is free. The script starts its own service instance there with a temp `MFR_DATA_DIR` and never reads or writes the repo `data/` directory.
 
 - **Scripted vault proof.** Run `node .agents/skills/verify-aria/scripts/vault-check.mjs`. Exit code `0`; one JSON line with `"ok": true`, `port: 8797`, positive `firstLoadMs` and `secondLoadMs`, `accountId: "qq:10001"`, `accountsAfterRestart` containing `"qq:10001"`, `vaultFiles` listing `vault.bin` (starts with `MFRV`) and `vault.key` (32 bytes) both with `binary: true`, `ciphertextLeaksPlaintext: false`, `logLeaksPlaintext: false`, and `devRouteDisabledAfterRestart: true`. On failure it prints `{ ok: false, error }` and exits `1`.

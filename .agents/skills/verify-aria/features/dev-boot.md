@@ -19,7 +19,7 @@ One `npm run dev` starts both halves of the app, the Vite page on `http://127.0.
 
 Preconditions:
 
-- Repo root `D:\Aria`, `node_modules/` installed, Node 22 or newer, system Chrome or Edge installed.
+- Repo root `D:\MusicFlxRid`, `node_modules/` installed, Node 22 or newer, system Chrome or Edge installed.
 - Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`; `doctor.mjs` exits `1` with empty `listeners`.
 
 - **Scripted boot.** Run `node .agents/skills/verify-aria/scripts/verify.mjs boot`. Exit code `0`; one JSON line `{"ok":true,"scenario":"boot","status":"本地服务已连接","interactiveMs":...,"health":{"statusCode":200,"body":{"status":"ok","service":"aria"}},"evidence":"artifacts/boot.png","evidenceExists":true}`.

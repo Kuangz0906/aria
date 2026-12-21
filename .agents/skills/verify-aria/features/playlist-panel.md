@@ -25,7 +25,7 @@ After a confirmed login the right-side playlist drawer opens by itself. It lists
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - `verify.mjs app --scenario playlist` and `verify.mjs app --scenario importing` use a temp `MFR_DATA_DIR` and `MFR_DEV_FAKE_LOGIN=1`, so the fake adapter serves `qq` with a real PNG QR image and the real login-to-drawer path runs without the QQ sidecar.
 - `playlist-real.mjs` uses a temp `MFR_DATA_DIR` without the dev flag, needs the operator, mobile QQ and network access to QQ Music; it opens the QR PNG from the temp directory.
 

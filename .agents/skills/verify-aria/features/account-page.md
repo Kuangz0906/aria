@@ -20,7 +20,7 @@ The topbar no longer carries the `Aria` text. The account entry on the right ope
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer, `node_modules/` installed, system Chrome or Edge available, and nothing listening on `127.0.0.1:5173` or `127.0.0.1:8787`.
 - `account-page.mjs` starts dev with a temp `MFR_DATA_DIR` and `MFR_DEV_FAKE_LOGIN=1`, so the fake QR confirms itself without an operator.
 
 - **Full account page flow.** Run `node .agents/skills/verify-aria/scripts/account-page.mjs`. Exit code `0`; one JSON line with `brandAbsent: true`, `pageShown: true`, `steps: 4`, `bindOpened: true`, `escapeKeptPage: true`, `pageClosed: true`, `focusRestored: true`, `successAutoClosed: true`, `drawerOpened: true`, `consoleErrors: []`, and `artifacts/account-page.png`. The screenshot shows the page with `账号与登录`, `当前账号`, `登录平台`, four numbered guide steps and the local-credential note. The measured run passed every field.

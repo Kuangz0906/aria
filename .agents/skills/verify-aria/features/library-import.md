@@ -25,7 +25,7 @@ The local service imports selected playlists from bound accounts into a local JS
 
 Preconditions:
 
-- Run every command from the repo root `D:\Aria`; Node 22 or newer and `node_modules/` installed.
+- Run every command from the repo root `D:\MusicFlxRid`; Node 22 or newer and `node_modules/` installed.
 - `library-check.mjs` uses port `8799` and a temp `MFR_DATA_DIR`; `library-real.mts` uses port `8796` and a temp `MFR_DATA_DIR`. Both ports must be free and both scripts stop only the process tree they started.
 - `library-real.mts` needs `data/m0/qq-credential.json` and network access to QQ Music; it seeds the temp vault with that credential and never touches repo `data/`. Set `MFR_LIBRARY_REAL_PICK=largest` to import the largest playlist instead of the smallest.
 

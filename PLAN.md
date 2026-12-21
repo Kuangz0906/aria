@@ -480,15 +480,15 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S34 环顾视差
 
-- [ ] 依赖：S33。分支 `s34/parallax`，自 `main`。
-- [ ] 只改：`web/src/wall/camera.ts`、`web/src/wall/input.ts`、`web/src/state/settings.ts`
-- [ ] 唯一改动：鼠标在窗口内的位置归一化到 -1 到 1，映射为相机偏航 `x × 12°` 和俯仰 `y × 5°`。鼠标右移时视角右转。相机做指数平滑，时间常数 120 毫秒，与帧率无关。强度四档的系数 0、0.5、1、1.6 先存进设置，界面在 S62。
-- [ ] 可见结果：鼠标从最左移到最右，墙面向左流转。停下后画面静止。
-- [ ] 单元：用 30、60、144 三种帧率步长模拟，稳定时间一致，误差在 10% 以内。四档系数各测一次。
-- [ ] 实机：探针回放一次鼠标横扫，无跳变、无穿帮。档位设为关闭时相机位移为 0，其他操作不受影响。鼠标停止后 500 毫秒内画面静止。
-- [ ] 性能：指标是帧率和输入到上屏的延迟。探针是 `probe fps --scenario sweep` 与 `probe input`。基线是 S33。失败线是低于 55 FPS，或大于等于 50 毫秒。
-- 评审门：手感由操作者试过才算。
-- pstack：Feature、benchmark-checklist。
+- [x] 依赖：S33。分支 `s34/parallax`，自 `main`（合并入 main 前的 main 顶端为 `57d6ebd`）。
+- [x] 只改：`web/src/wall/camera.ts`、`web/src/wall/input.ts`、`web/src/state/settings.ts`。越界：`web/src/wall/scene.ts`（接线视差到相机、探针暴露角度与档位）、`web/src/App.tsx`（读设置并同步到探针）、三个对应测试文件、`.agents/skills/verify-aria` 的 parallax 脚本/feature/索引，以及修正改名时误把磁盘路径写成 `D:\Aria` 的 17 个文档。
+- [x] 唯一改动：鼠标在窗口内的位置归一化到 -1 到 1，映射为相机偏航 `x × 12°` 和俯仰 `y × 5°`。鼠标右移时视角右转。相机做指数平滑，时间常数 120 毫秒，与帧率无关。强度四档的系数 0、0.5、1、1.6 存进设置，界面在 S62。architect 决定：视差只改相机朝向，基准四元数在每次墙重建后记录，每帧叠加平滑后的视差；`cards.group.rotation.y` 仍归焦点系统，两个系统不抢同一状态。关闭档位硬归零，不等平滑收敛。
+- [x] 可见结果：鼠标从最左移到最右，墙面向左流转。停下后画面静止。截图 `artifacts/parallax.png` 可见墙面透视偏转、焦点卡轮廓倾斜，无穿帮。
+- [x] 单元：`npm run check` 退出 0（vitest 363 通过/10 跳过，Python 82，Node 28）。新增 `camera.test.ts`（12 项）、`input.test.ts`（5 项）、`settings.test.ts`（3 项）。30/60/144 帧率稳定时间一致误差 <10%，四档系数各测一次，关闭档位为 0。
+- [x] 实机：`node .agents/skills/verify-aria/scripts/parallax.mjs` 通过。右端 yaw +0.169 rad、左端 -0.204 rad、上端 pitch +0.086 rad（均略小于 12°/5° 上限，因 120ms 滤波未完全收敛）；关闭档位 yaw/pitch 精确为 0；单帧最大步长 0.0085–0.0148 rad（约 0.5–0.85°，无跳变）；鼠标停止后 500ms 内位移 0；无控制台错误。
+- [x] 性能：指标是帧率。探针是 `parallax.mjs` 内的横扫计时（命令行 `probe fps --scenario sweep` 与 `probe input` 未实现，沿用既有偏差）。基线是 S33/S30 的墙面帧率。三次运行 57.61 / 59 / 58.77 FPS，均高于 55 失败线。limiter 是 headless Chrome 软件渲染 + 2000 卡 fixture 横扫；同墙静止时明显高于此，数值仅对横扫场景有效。
+- 评审门：手感由操作者试过才算。停在合并前，等操作者实机试过横扫手感。
+- pstack：Feature、benchmark-checklist。no-comments 检查通过（新增代码零注释）。
 
 #### S35 漫游
 
