@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13、S20 至 S22 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13、S20 至 S23、S30 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -430,14 +430,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S30 环形布局与占位卡 ★
 
-- [ ] 依赖：S05、S10、S11。分支 `s30/wall-layout`，自 `main`。
-- [ ] 只改：`web/src/wall/layout.ts`、`web/src/wall/cards.ts`、`web/src/wall/scene.ts`、`web/src/wall/__fixtures__/`
-- [ ] 唯一改动：把 N 首歌按"行乘列"排成首尾相接的圆柱面网格。默认 5 行，列数等于歌曲数除以行数向上取整。用 InstancedMesh 渲染占位卡，数据来自 2000 首的固定样本。
-- [ ] 可见结果：带 `?fixture=2000` 打开，是一面环绕的卡片墙，转到任何角度都看不到边缘。调试滑块能转墙。
-- [ ] 单元：布局数学。列数、半径、相邻卡间距、环向闭合。
-- [ ] 实机：转满 360 度截图。无穿帮，不露墙面边缘或背景空洞。
-- [ ] 性能：指标是场景构建耗时和帧率。探针是 `probe build --tracks 2000` 与 `probe fps --scenario sweep`。基线是 S05。失败线是构建大于 500 毫秒，或低于 55 FPS。
-- 评审门：墙的观感，合并前操作者过目。
+- [x] 依赖：S05、S10、S11。分支 `s30/wall-layout`，自 `main`。
+- [x] 只改：`web/src/wall/layout.ts`、`web/src/wall/cards.ts`、`web/src/wall/scene.ts`、`web/src/wall/__fixtures__/`
+- [x] 唯一改动：把 N 首歌按"行乘列"排成首尾相接的圆柱面网格。默认 5 行，列数等于歌曲数除以行数向上取整。用 InstancedMesh 渲染占位卡，数据来自 2000 首的固定样本。
+- [x] 可见结果：带 `?fixture=2000` 打开，是一面环绕的卡片墙，转到任何角度都看不到边缘。调试滑块能转墙。
+- [x] 单元：布局数学。列数、半径、相邻卡间距、环向闭合。
+- [x] 实机：转满 360 度截图。无穿帮，不露墙面边缘或背景空洞。
+- [x] 性能：指标是场景构建耗时和帧率。探针是 `probe build --tracks 2000` 与 `probe fps --scenario sweep`。基线是 S05。失败线是构建大于 500 毫秒，或低于 55 FPS。
+- 证据（2026-12-21）：提交 `5ae7aa2`（布局数学与 7 个单测）、`26a7b35`（InstancedMesh 占位卡与场景）、`c4aa59f`（相机贴近墙面）、`45d0007`（验证脚本与特性文档）、`c6e445d`（收紧卡间距）、`6b31dd4`（暗角、歌名、颜色层次与水波）、`3a24f08`（剔除误跟踪的生成文件）、`8b3dfaa`（加深观感与更强水波），合并 `9810a3e`。越界文件（不在原"只改"清单）：`web/src/App.tsx`（`?fixture=2000` 挂载与卸载墙面）、`package.json` 与 `package-lock.json`（新增 `@types/three` 开发依赖）、`web/src/wall/layout.test.ts`（布局单测）、项目验证 skill（`wall-layout.mjs`、`features/wall-layout.md`、`features/README.md`、`SKILL.md`、四张角度截图）。architect 比较两种形状后选原生 Three.js 的单个 `InstancedMesh` 加少量附加实例层，而不是 React Three Fiber 的声明式逐卡组件：2000 张卡用一次实例绘制，构建与帧率都更稳；布局数学放在纯函数 `layout.ts`，渲染只读它产出的姿态数组。单元：`npm run check` 退出 0（vitest 217 通过 / 10 跳过，Python 82，Node 28）；新增 7 个布局单测，覆盖 2000 首 400 列、不足一圈的装饰补位、相邻卡弦长与弧长、环向闭合、法线朝内、行距与空曲库。实机：`wall-layout.mjs` 在真实 Chrome 里打开 `?fixture=2000&probe=1`，0/90/180/270 度各截一张并采样画布，`coverage` 均为 `0.955`，无边缘或背景空洞；滑块把墙转到 45 度，点击卡片后 `rippleTime` 为 `0.097`，控制台无错误。观感按操作者给的 `docs/reference-3d-wall.jpg` 调整：深色低饱和、细边框与右上角标记、歌名条、指数雾与径向暗角、轻微相机俯仰，水波幅度 12% 卡宽并在约 1.5 秒内衰减。性能：`buildMs` 87.8ms（失败线 500ms），`fps` 143.98（失败线 55）。偏差：S05 从未落地，原计划的 S05 基线不存在，这组数字是仓库第一份墙面性能基线，后续墙切片应以此对照；`probe build --tracks 2000` 与 `probe fps --scenario sweep` 的命令行探针尚未实现，S30 用 `window.__wallProbe` 与页面自带 `?probe=1` 探针取数；占位卡的歌名来自 10 行固定图集，接入真实曲库后需由 S31/S33 换成真实标题；本轮未跑 interrogate，三路评审此前因额度耗尽失败，操作者看过两轮截图后同意合并。
 - pstack：Feature、architect、benchmark-checklist。architect 会跑 arena 来比较布局算法。
 
 #### S31 封面贴图与加载队列 ★
