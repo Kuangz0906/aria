@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import { createCards } from './cards.ts';
 import { computeWallLayout } from './layout.ts';
 import type { WallTrack } from './layout.ts';
+import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.ts';
+import { coverSourceUrl, createCoverAtlas } from './texture.ts';
 
 export interface WallProbe {
   buildMs: number;
   cardCount: number;
   angle: number;
   rippleTime: number;
+  coverLoaded: number;
+  coverFailed: number;
+  placeholderCount: number;
+  coverQueue: number;
   setAngle: (degrees: number) => void;
   dispose: () => void;
 }
@@ -35,7 +41,44 @@ function injectStyle(): HTMLStyleElement {
       content: '';
       pointer-events: none;
     }
-    .wall-slider { position: fixed; bottom: 18px; left: 18px; z-index: 20; width: 240px; accent-color: #4ade80; }
+    .wall-slider {
+      position: fixed;
+      bottom: 22px;
+      left: 22px;
+      z-index: 20;
+      width: 240px;
+      height: 3px;
+      margin: 0;
+      appearance: none;
+      background: rgb(226 232 240 / 0.16);
+      border: 1px solid rgb(226 232 240 / 0.12);
+      border-radius: 3px;
+      box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.04);
+      backdrop-filter: blur(4px);
+      cursor: pointer;
+      outline: none;
+    }
+    .wall-slider::-webkit-slider-thumb {
+      appearance: none;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: rgb(241 245 249 / 0.72);
+      border: 1px solid rgb(255 255 255 / 0.55);
+      box-shadow: 0 0 8px rgb(226 232 240 / 0.35), inset 0 1px 1px rgb(255 255 255 / 0.7);
+    }
+    .wall-slider::-moz-range-thumb {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: rgb(241 245 249 / 0.72);
+      border: 1px solid rgb(255 255 255 / 0.55);
+      box-shadow: 0 0 8px rgb(226 232 240 / 0.35), inset 0 1px 1px rgb(255 255 255 / 0.7);
+    }
+    .wall-slider:focus-visible {
+      outline: 2px solid rgb(241 245 249 / 0.6);
+      outline-offset: 4px;
+    }
   `;
   document.head.appendChild(style);
   return style;
@@ -70,12 +113,87 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   camera.lookAt(0, 0, -layout.radius);
   camera.rotateX(-0.03);
 
-  const cards = createCards(layout);
+  const atlas = createCoverAtlas(layout.poses.length);
+  const cards = createCards(layout, atlas);
   scene.add(cards.group);
+
+  const MAX_CONCURRENT = 4;
+  const PUMP_ANGLE_STEP = (6 * Math.PI) / 180;
+  const ATLAS_FLUSH_MS = 300;
+  const loaded = new Set<number>();
+  const failed = new Set<number>();
+  const pendingImages = new Set<HTMLImageElement>();
+  let pending = 0;
+  let lastPumpAngle = Number.NaN;
+
+  function countPlaceholders(): number {
+    let count = 0;
+    for (const pose of layout.poses) {
+      if (pose.fill || !loaded.has(pose.index)) count += 1;
+    }
+    return count;
+  }
+
+  function pump(): void {
+    if (disposed) return;
+    const available = MAX_CONCURRENT - pending;
+    if (available <= 0) return;
+    const requests = planCoverLoads({
+      poses: layout.poses,
+      viewAngle: viewAngleFromRotation(cards.group.rotation.y),
+      loaded,
+      failed,
+      limit: available,
+    });
+    for (const request of requests) {
+      const image = new Image();
+      pending += 1;
+      probe.coverQueue = pending;
+      const finish = (): void => {
+        pending -= 1;
+        probe.coverQueue = pending;
+        pendingImages.delete(image);
+        image.onload = null;
+        image.onerror = null;
+      };
+      image.onload = (): void => {
+        finish();
+        if (disposed) return;
+        atlas.assign(request.index, image);
+        loaded.add(request.index);
+        probe.coverLoaded = loaded.size;
+        probe.placeholderCount = countPlaceholders();
+        cards.cover.commit();
+        pump();
+      };
+      image.onerror = (): void => {
+        finish();
+        if (disposed) return;
+        failed.add(request.index);
+        probe.coverFailed = failed.size;
+        probe.placeholderCount = countPlaceholders();
+        pump();
+      };
+      pendingImages.add(image);
+      image.src = coverSourceUrl(request.coverUrl, request.tier);
+    }
+  }
+
+  function pumpIfAngleChanged(): void {
+    const angle = cards.group.rotation.y;
+    if (
+      Number.isNaN(lastPumpAngle) ||
+      Math.abs(wrapAngle(angle - lastPumpAngle)) >= PUMP_ANGLE_STEP
+    ) {
+      lastPumpAngle = angle;
+      pump();
+    }
+  }
 
   let frameHandle = 0;
   let disposed = false;
   let lastFrameAt = performance.now();
+  let lastAtlasFlushAt = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const onSlider = (): void => {
@@ -93,19 +211,33 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
     cardCount: layout.poses.length,
     angle: 0,
     rippleTime: 100,
+    coverLoaded: 0,
+    coverFailed: 0,
+    placeholderCount: layout.poses.length,
+    coverQueue: 0,
     setAngle(degrees: number) {
       cards.group.rotation.y = (degrees * Math.PI) / 180;
       probe.angle = degrees;
       slider.value = String(degrees);
+      pumpIfAngleChanged();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(frameHandle);
+      for (const image of pendingImages) {
+        image.onload = null;
+        image.onerror = null;
+        image.src = '';
+      }
+      pendingImages.clear();
+      pending = 0;
+      probe.coverQueue = 0;
       slider.removeEventListener('input', onSlider);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('resize', onResize);
       slider.remove();
+      atlas.dispose();
       cards.dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -137,13 +269,28 @@ export function mountWall(container: HTMLElement, tracks: readonly WallTrack[]):
   const frame = (): void => {
     if (disposed) return;
     const now = performance.now();
-    cards.ripple.time.value += Math.min((now - lastFrameAt) / 1000, 0.1);
+    const deltaMs = Math.min(now - lastFrameAt, 100);
+    cards.ripple.time.value += deltaMs / 1000;
     lastFrameAt = now;
     probe.rippleTime = cards.ripple.time.value;
+    let opacityChanged = false;
+    for (const index of loaded) {
+      const value = atlas.opacity[index];
+      if (value < 1) {
+        atlas.opacity[index] = Math.min(1, value + deltaMs / 300);
+        opacityChanged = true;
+      }
+    }
+    if (opacityChanged) cards.cover.commit();
+    if (now - lastAtlasFlushAt >= ATLAS_FLUSH_MS) {
+      atlas.flush();
+      lastAtlasFlushAt = now;
+    }
     renderer.render(scene, camera);
     frameHandle = requestAnimationFrame(frame);
   };
   frameHandle = requestAnimationFrame(frame);
   window.__wallProbe = probe;
+  pump();
   return probe;
 }

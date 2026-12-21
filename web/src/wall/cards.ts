@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { WallLayout, WallPose } from './layout.ts';
+import type { CoverAtlas } from './texture.ts';
 
 const CARD_DEPTH = 0.06;
+const COVER_DEPTH = CARD_DEPTH / 2 + 0.007;
 const NOTE_SIZE = 0.26;
 const TITLE_WIDTH = 512;
 const TITLE_ROW_HEIGHT = 64;
@@ -108,10 +110,16 @@ export interface WallCards {
   group: THREE.Group;
   mesh: THREE.InstancedMesh;
   ripple: RippleUniforms;
+  cover: {
+    uvOffset: Float32Array;
+    uvScale: Float32Array;
+    opacity: Float32Array;
+    commit: () => void;
+  };
   dispose: () => void;
 }
 
-export function createCards(layout: WallLayout): WallCards {
+export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCards {
   const ripple: RippleUniforms = {
     center: new THREE.Vector3(1e6, 1e6, 1e6),
     time: { value: 100 },
@@ -143,6 +151,43 @@ export function createCards(layout: WallLayout): WallCards {
     color: 0xffffff,
   });
   const details = new THREE.InstancedMesh(detailGeometry, detailMaterial, layout.poses.length);
+
+  const coverGeometry = new THREE.PlaneGeometry(layout.cardWidth * 0.98, layout.cardHeight * 0.98);
+  const coverMaterial = new THREE.ShaderMaterial({
+    uniforms: { map: { value: coverAtlas.texture } },
+    vertexShader: `
+      attribute vec2 uvOffset;
+      attribute vec2 uvScale;
+      attribute float instanceOpacity;
+      varying vec2 vUv;
+      varying float vOpacity;
+      void main() {
+        vUv = uvOffset + uv * uvScale;
+        vOpacity = instanceOpacity;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D map;
+      varying vec2 vUv;
+      varying float vOpacity;
+      void main() {
+        vec4 texel = texture2D(map, vUv);
+        float alpha = texel.a * vOpacity;
+        if (alpha < 0.02) discard;
+        gl_FragColor = vec4(texel.rgb, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+  const covers = new THREE.InstancedMesh(coverGeometry, coverMaterial, layout.poses.length);
+  const coverUvOffsetAttribute = new THREE.InstancedBufferAttribute(coverAtlas.uvOffset, 2);
+  const coverUvScaleAttribute = new THREE.InstancedBufferAttribute(coverAtlas.uvScale, 2);
+  const coverOpacityAttribute = new THREE.InstancedBufferAttribute(coverAtlas.opacity, 1);
+  coverGeometry.setAttribute('uvOffset', coverUvOffsetAttribute);
+  coverGeometry.setAttribute('uvScale', coverUvScaleAttribute);
+  coverGeometry.setAttribute('instanceOpacity', coverOpacityAttribute);
 
   const texture = noteTexture();
   const noteGeometry = new THREE.PlaneGeometry(NOTE_SIZE, NOTE_SIZE);
@@ -194,6 +239,7 @@ export function createCards(layout: WallLayout): WallCards {
     cards.setColorAt(index, poseColor(pose));
     details.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.005));
     details.setColorAt(index, new THREE.Color(0xd7e2e8));
+    covers.setMatrixAt(index, instanceMatrix(pose, COVER_DEPTH));
     notes.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.01));
     notes.setColorAt(index, pose.fill ? new THREE.Color(0x3b4354) : new THREE.Color(0xf3f4f6));
     titlePlanes.setMatrixAt(index, instanceMatrix(pose, CARD_DEPTH / 2 + 0.015, -layout.cardHeight * 0.32));
@@ -205,6 +251,7 @@ export function createCards(layout: WallLayout): WallCards {
   }
   cards.instanceMatrix.needsUpdate = true;
   details.instanceMatrix.needsUpdate = true;
+  covers.instanceMatrix.needsUpdate = true;
   notes.instanceMatrix.needsUpdate = true;
   titlePlanes.instanceMatrix.needsUpdate = true;
   if (cards.instanceColor !== null) cards.instanceColor.needsUpdate = true;
@@ -216,18 +263,31 @@ export function createCards(layout: WallLayout): WallCards {
   const group = new THREE.Group();
   group.add(cards);
   group.add(details);
+  group.add(covers);
   group.add(notes);
   group.add(titlePlanes);
   return {
     group,
     mesh: cards,
     ripple,
+    cover: {
+      uvOffset: coverAtlas.uvOffset,
+      uvScale: coverAtlas.uvScale,
+      opacity: coverAtlas.opacity,
+      commit(): void {
+        coverUvOffsetAttribute.needsUpdate = true;
+        coverUvScaleAttribute.needsUpdate = true;
+        coverOpacityAttribute.needsUpdate = true;
+      },
+    },
     dispose() {
       geometry.dispose();
       material.dispose();
       detailGeometry.dispose();
       detailMaterial.dispose();
       detailMap.dispose();
+      coverGeometry.dispose();
+      coverMaterial.dispose();
       noteGeometry.dispose();
       noteMaterial.dispose();
       texture.dispose();

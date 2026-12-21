@@ -3,6 +3,7 @@ export interface WallTrack {
   title: string;
   artist: string;
   platform: 'qq' | 'netease';
+  coverUrl: string;
 }
 
 export interface WallPose {

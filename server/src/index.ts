@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { Vault } from './auth/vault.ts';
 import { createBrokenVault, isVaultError, openVault, resolveVaultDir } from './auth/vault.ts';
 import { createAccountsRoute } from './http/accounts.ts';
+import { createCoverRoute } from './http/cover.ts';
 import { health } from './http/health.ts';
 import { createLibraryRoute } from './http/library.ts';
 import { createLoginRoute } from './http/login.ts';
@@ -69,6 +70,7 @@ function buildRegistry(devMode: boolean): ProviderRegistry {
 
 const app = new Hono();
 app.route('/', health);
+app.route('/', createCoverRoute());
 app.route('/', providers);
 app.route('/', createLoginRoute({ vault, registry, devFakeLogin }));
 app.route('/', createLibraryRoute({ store: libraryStore, vault, registry }));
