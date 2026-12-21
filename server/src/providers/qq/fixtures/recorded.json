@@ -1,0 +1,114 @@
+{
+  "recordedAt": "2026-12-21",
+  "source": "real qq sidecar responses; names, ids, urls, lyrics and credential replaced with placeholders",
+  "credential": "recorded-credential-1",
+  "login": {
+    "qr": {
+      "key": "recorded-qr-1",
+      "qrImage": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "expiresAt": 4102444800000
+    },
+    "polls": [
+      {
+        "status": "waiting"
+      },
+      {
+        "status": "scanned"
+      },
+      {
+        "status": "confirmed",
+        "credential": "recorded-credential-1"
+      }
+    ]
+  },
+  "account": {
+    "remoteId": "10001",
+    "nickname": "录制账号",
+    "avatarUrl": "https://fake.invalid/avatar/10001.png",
+    "vip": true
+  },
+  "playlists": {
+    "accountRemoteId": "10001",
+    "playlists": [
+      {
+        "remoteId": "created:201:9001",
+        "name": "录制歌单",
+        "coverUrl": "https://fake.invalid/cover/9001.png",
+        "trackCount": 4
+      }
+    ]
+  },
+  "tracks": {
+    "created:201:9001": [
+      {
+        "remoteId": "rec0001",
+        "name": "录制曲目一",
+        "artists": [
+          "录制歌手"
+        ],
+        "album": "录制专辑",
+        "coverUrl": "https://fake.invalid/cover/rec0001.png",
+        "durationMs": 274000,
+        "playable": true,
+        "order": 0
+      },
+      {
+        "remoteId": "rec0002",
+        "name": "录制曲目二",
+        "artists": [
+          "录制歌手"
+        ],
+        "album": "录制专辑",
+        "coverUrl": "https://fake.invalid/cover/rec0002.png",
+        "durationMs": 136000,
+        "playable": true,
+        "order": 1
+      },
+      {
+        "remoteId": "rec0003",
+        "name": "录制曲目三",
+        "artists": [
+          "录制歌手"
+        ],
+        "album": "录制专辑",
+        "coverUrl": "https://fake.invalid/cover/rec0003.png",
+        "durationMs": 210000,
+        "playable": true,
+        "order": 2
+      },
+      {
+        "remoteId": "rec0004",
+        "name": "录制曲目四",
+        "artists": [
+          "录制歌手"
+        ],
+        "album": "录制专辑",
+        "coverUrl": "https://fake.invalid/cover/rec0004.png",
+        "durationMs": 200000,
+        "playable": false,
+        "order": 3
+      }
+    ]
+  },
+  "streams": {
+    "rec0001": {
+      "auto": {
+        "url": "https://fake.invalid/stream/rec0001?quality=lossless",
+        "expiresAt": 4102444800000,
+        "quality": "lossless"
+      },
+      "high": {
+        "url": "https://fake.invalid/stream/rec0001?quality=high",
+        "expiresAt": 4102444800000,
+        "quality": "high"
+      }
+    }
+  },
+  "lyrics": {
+    "rec0001": {
+      "kind": "lyrics",
+      "lrc": "[00:00.00]录制歌词\n[00:03.00]第二行",
+      "translation": null
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import type { ProviderAdapter } from './types.ts';
 import { createFakeAdapter, FAKE_PROVIDER_ID } from './fake.ts';
+import { createQqAdapter, QQ_PROVIDER_ID } from './qq/index.ts';
 
 export interface ProviderRegistry {
   register(id: string, adapter: ProviderAdapter): void;
@@ -27,3 +28,4 @@ export function createRegistry(): ProviderRegistry {
 
 export const defaultRegistry = createRegistry();
 defaultRegistry.register(FAKE_PROVIDER_ID, createFakeAdapter());
+defaultRegistry.register(QQ_PROVIDER_ID, createQqAdapter());
