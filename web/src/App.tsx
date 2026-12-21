@@ -7,6 +7,7 @@ import { BindModal } from './ui/account/BindModal.tsx';
 import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
 import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
+import { FocusBar } from './ui/focusbar/FocusBar.tsx';
 import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
 import { mountWall } from './wall/scene.ts';
 
@@ -73,6 +74,7 @@ export function App() {
   return (
     <div className="app">
       <div className="scene" aria-hidden="true" />
+      {wallFixture && <FocusBar />}
       {!wallFixture && (
         <header className="topbar">
           <div className="topbar-actions">
