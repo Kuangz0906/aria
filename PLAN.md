@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13、S20 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13、S20、S21 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -343,14 +343,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S21 扫码登录界面 ★
 
-- [ ] 依赖：S20、S13、S11。分支 `s21/qr-login`，自 `main`。实机框需要操作者扫码。
-- [ ] 只改：`server/src/http/login.ts`、`web/src/ui/account/**`、`web/src/state/accounts.ts`
-- [ ] 唯一改动：从顶栏"账号"进入绑定弹窗。选平台，出示二维码，轮询六种状态。成功后显示平台图标、昵称、头像、会员状态，以及一行"登录凭证仅保存在你的本机"。每个平台只保留一个账号，再绑即替换。
-- [ ] 可见结果：扫码确认后弹窗自动关闭，顶栏出现头像和昵称。
-- [ ] 单元：登录状态机是纯函数，覆盖等待扫码、待确认、登录成功、已过期、失败、已取消六态和倒计时。
-- [ ] 实机：真机扫码后昵称出现。用假适配器触发过期，出现"刷新二维码"，点后能重扫。关闭弹窗后 `data/` 无新增。断网时出现"失败"和"重试"。
-- [ ] 性能：指标是选平台到二维码显示。探针是 `probe app --scenario qr-show`。基线是 S02 的出码耗时。失败线是大于 2 秒。另记"打开到登录成功"的耗时，累入 G3。
-- 评审门：新交互，合并前操作者过目。
+- [x] 依赖：S20、S13、S11。分支 `s21/qr-login`，自 `main`。实机框需要操作者扫码。
+- [x] 只改：`server/src/http/login.ts`、`web/src/ui/account/**`、`web/src/state/accounts.ts`
+- [x] 唯一改动：从顶栏"账号"进入绑定弹窗。选平台，出示二维码，轮询六种状态。成功后显示平台图标、昵称、头像、会员状态，以及一行"登录凭证仅保存在你的本机"。每个平台只保留一个账号，再绑即替换。
+- [x] 可见结果：扫码确认后弹窗自动关闭，顶栏出现头像和昵称。
+- [x] 单元：登录状态机是纯函数，覆盖等待扫码、待确认、登录成功、已过期、失败、已取消六态和倒计时。
+- [x] 实机：真机扫码后昵称出现。用假适配器触发过期，出现"刷新二维码"，点后能重扫。关闭弹窗后 `data/` 无新增。断网时出现"失败"和"重试"。
+- [x] 性能：指标是选平台到二维码显示。探针是 `probe app --scenario qr-show`。基线是 S02 的出码耗时。失败线是大于 2 秒。另记"打开到登录成功"的耗时，累入 G3。
+- 证据（2026-12-21）：提交 `daf8518`、`0a7390f`，合并 `ace0ddc`。原分支提交 `7b4b653` 已重写为 `daf8518`，以剔除含实时可扫二维码的旧 `qr-show.png`。越界文件（不在原"只改"清单）：新增 `server/src/http/login.ts`、`server/src/http/login.test.ts`、`web/src/state/accounts.test.ts`、`web/src/state/accounts.store.test.ts`、`web/src/ui/account/**`；改 `server/src/auth/vault.ts`（新增 `remove`）、`server/src/index.ts`、`server/src/providers/qq/{sidecar,adapter,index}.ts`、`tests/e2e/lib/run-dev.mjs` 与项目验证 skill（`verify.mjs` 的 `qr-show` 场景、`qr-states.mjs`、`qr-real.mjs`、`features/qr-login.md`、`features/README.md`、`SKILL.md`）。单元：`npm run check` 退出 0（vitest 130 通过 / 10 跳过，Python 82，Node 28）；登录状态机 33 个纯函数测试，store 生命周期 2 个，登录路由 11 个（含 fake 门控、保存失败保留旧账号、pending 上限）。实机：操作者扫码两次，修复前 `qr-real.mjs` ok:true（qrShowMs 1955，loginSuccessMs 50901），修复后复跑 ok:true（qrShowMs 845，loginSuccessMs 24577），昵称"半抹斜阳"、头像、会员徽章、平台图标出现，弹窗自动关闭，`GET /api/accounts` 有 `qq` 账号，`data/vault/vault.bin` 以 `MFRV` 开头，仓库 `data/` 未变，证据 `artifacts/qr-real-success.png`；`qr-states.mjs` 用路由桩驱动过期→刷新→已扫码→确认自动关闭→断网失败→重试→Escape 关闭→倒计时归零，全字段 true（含 `topbarPlatformIcon`、`topbarAccessibleName`、`focusInModal`、`focusRestored`），临时数据目录快照前后一致；`qr-show` 在真实服务路径上证明点击前与关闭后快照一致且无 `vault.bin`。性能：指标为选平台到二维码显示，失败线 2 秒；修复前 6/6 次失败（2016–3082ms），根因是侧车预热在监听后异步进行；改为监听前预热（8 秒封顶）后连续 6 次 761–846ms 全过，另一次 1064ms；"打开到登录成功"两次分别为 50901ms 与 24577ms（含人工扫码间隔），累入 G3。interrogate：三路对抗子代理（配置全为 `inherit-parent`，同模型三次独立运行，非跨厂商）去重后 10 个发现全部复现并修复——`POST /api/login/qr` 未门控 `fake` 适配器可顶掉真实账号；重绑先删后存导致保存失败丢旧账号（改为先存后删）；pending Map 无上限；Escape 无效、无焦点陷阱、成功窗口内再点入口会清掉自动关闭定时器；挂起的轮询永久卡死后续轮询（按 key 跟踪在途请求加 8 秒超时）；顶栏缺平台图标且可访问名只有"账号"；`qr-show` 预热竞态；`qr-show.png` 泄露实时二维码且失败运行也覆盖；`dataUnchanged` 证明无效。修复后全部复跑通过。偏差：顶栏入口选择器改为 `button.account-entry`，可访问名含昵称与会员状态；`qr-show` 证据图的二维码加"二维码已脱敏"不透明遮罩且仅在全部检查通过时写入；服务启动等侧车预热完成（约 2 秒）后才监听。
 - pstack：Feature、no-comments。
 
 #### S22 导入管线与曲库存储 ★
