@@ -1,4 +1,4 @@
-export const WALL_ROWS = 5;
+export const WALL_ROWS = 10;
 export const MIN_RING_COLUMNS = 24;
 
 function normalizeTrackCount(trackCount: number): number {

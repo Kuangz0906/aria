@@ -89,4 +89,12 @@ describe('computeWallLayout', () => {
     expect(layout.poses).toHaveLength(125);
     expect(layout.poses.filter((pose) => pose.fill)).toHaveLength(4);
   });
+
+  it('honours an explicit ten-row wall for the full-viewport scene', () => {
+    const layout = computeWallLayout(tracks(2000), { rows: 10, minimumColumns: 24 });
+    expect(layout.rows).toBe(10);
+    expect(layout.columns).toBe(200);
+    expect(layout.poses).toHaveLength(2000);
+    expect(layout.poses.every((pose) => pose.row >= 0 && pose.row < 10)).toBe(true);
+  });
 });

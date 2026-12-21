@@ -1,15 +1,26 @@
 import * as THREE from 'three';
-import { parallaxAngles, smoothAngles } from './camera.ts';
+import { exponentialSmooth, parallaxAngles, smoothAngles, SMOOTH_TAU_MS } from './camera.ts';
 import type { CameraAngles, ParallaxIntensity, ParallaxOffset } from './camera.ts';
 import { createCards } from './cards.ts';
 import type { WallCards } from './cards.ts';
-import { minimumWallColumns } from './fill.ts';
+import { minimumWallColumns, WALL_ROWS } from './fill.ts';
 import { focusAngleOf } from './focus.ts';
+import { attachPointerParallax, attachRoamInput } from './input.ts';
 import { createWallLabels } from './labels.ts';
 import { computeWallLayout } from './layout.ts';
 import type { WallLayout, WallTrack } from './layout.ts';
 import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.ts';
-import { attachPointerParallax } from './input.ts';
+import {
+  clampScroll,
+  followOffset,
+  INERTIA_TAU_MS,
+  ROTATION_DRAG_SCALE,
+  ROTATION_WHEEL_SCALE,
+  SCROLL_DRAG_SCALE,
+  SCROLL_WHEEL_SCALE,
+  scrollLimitFor,
+  stepInertia,
+} from './roam.ts';
 import { pickInstance } from './pick.ts';
 import type { WallPick } from './pick.ts';
 import { coverSourceUrl, createCoverAtlas } from './texture.ts';
@@ -30,6 +41,7 @@ export interface MountWallOptions {
 
 export interface WallProbe {
   buildMs: number;
+  rows: number;
   cardCount: number;
   trackCount: number;
   fillCount: number;
@@ -49,6 +61,12 @@ export interface WallProbe {
   parallaxYaw: number;
   parallaxPitch: number;
   parallaxIntensity: number;
+  wallOffsetX: number;
+  wallOffsetY: number;
+  scrollOffset: number;
+  scrollLimit: number;
+  roamRotation: number;
+  dragging: boolean;
   setParallaxIntensity: (intensity: ParallaxIntensity) => void;
   setPointer: (offset: ParallaxOffset) => void;
   setAngle: (degrees: number) => void;
@@ -71,14 +89,7 @@ function injectStyle(): HTMLStyleElement {
   style.id = STYLE_ID;
   style.textContent = `
     .wall-host { position: fixed; inset: 0; z-index: 1; overflow: hidden; background: #070910; }
-    .wall-host canvas { display: block; width: 100%; height: 100%; }
-    .wall-host::after {
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(ellipse 68% 58% at 50% 48%, transparent 26%, rgb(7 9 16 / 0.52) 72%, rgb(7 9 16 / 0.88) 100%);
-      content: '';
-      pointer-events: none;
-    }
+    .wall-host canvas { display: block; width: 100%; height: 100%; touch-action: none; }
     .wall-labels {
       position: absolute;
       inset: 0;
@@ -188,6 +199,46 @@ export function mountWall(
   let targetOffset: ParallaxOffset = { x: 0, y: 0 };
   let currentAngles: CameraAngles = { yaw: 0, pitch: 0 };
   let parallaxIntensity = options.parallaxIntensity ?? 1;
+  let focusRotation = 0;
+  let roamRotation = 0;
+  let rotationVelocity = 0;
+  let scrollOffset = 0;
+  let scrollVelocity = 0;
+  let scrollLimit = 0;
+  let followX = 0;
+  let followY = 0;
+  let dragging = false;
+  let lastDragAt = 0;
+
+  function totalRotation(): number {
+    return focusRotation + roamRotation;
+  }
+
+  function applyWallTransform(): void {
+    cards.group.rotation.y = totalRotation();
+    cards.group.position.set(followX, followY + scrollOffset, 0);
+  }
+
+  function clampVelocity(value: number): number {
+    return Math.max(-6, Math.min(6, value));
+  }
+
+  function onDrag(dx: number, dy: number): void {
+    const now = performance.now();
+    const deltaMs = lastDragAt === 0 ? 16 : Math.max(1, Math.min(100, now - lastDragAt));
+    lastDragAt = now;
+    const rotationDelta = -dx * ROTATION_DRAG_SCALE;
+    const scrollDelta = -dy * SCROLL_DRAG_SCALE;
+    roamRotation += rotationDelta;
+    scrollOffset = clampScroll(scrollOffset + scrollDelta, scrollLimit);
+    rotationVelocity = clampVelocity(rotationDelta / (deltaMs / 1000));
+    scrollVelocity = clampVelocity(scrollDelta / (deltaMs / 1000));
+  }
+
+  function onWheel(deltaX: number, deltaY: number): void {
+    rotationVelocity = clampVelocity(rotationVelocity - deltaX * ROTATION_WHEEL_SCALE);
+    scrollVelocity = clampVelocity(scrollVelocity - deltaY * SCROLL_WHEEL_SCALE);
+  }
 
   function countPlaceholders(): number {
     let count = 0;
@@ -204,7 +255,7 @@ export function mountWall(
     const covered = inFlight.size === 0 ? loaded : new Set([...loaded, ...inFlight]);
     const requests = planCoverLoads({
       poses: layout.poses,
-      viewAngle: viewAngleFromRotation(cards.group.rotation.y),
+      viewAngle: viewAngleFromRotation(totalRotation()),
       loaded: covered,
       failed,
       limit: available,
@@ -252,7 +303,7 @@ export function mountWall(
   }
 
   function pumpIfAngleChanged(): void {
-    const angle = cards.group.rotation.y;
+    const angle = totalRotation();
     if (
       Number.isNaN(lastPumpAngle) ||
       Math.abs(wrapAngle(angle - lastPumpAngle)) >= PUMP_ANGLE_STEP
@@ -311,7 +362,9 @@ export function mountWall(
     probe.labelCount = labels.update({
       layout,
       camera,
-      rotationY: cards.group.rotation.y,
+      rotationY: totalRotation(),
+      offsetX: followX,
+      offsetY: followY + scrollOffset,
       focusIndex,
     });
   }
@@ -327,8 +380,9 @@ export function mountWall(
       cards.setFocus(null);
     }
     if (turn && hasTracks && pose !== undefined) {
-      cards.group.rotation.y = focusAngleOf(pose);
-      applyRotationToUi(cards.group.rotation.y);
+      focusRotation = focusAngleOf(pose);
+      applyWallTransform();
+      applyRotationToUi(totalRotation());
     }
     probe.focusIndex = next;
     probe.focusTitle = hasTracks ? (pose?.track?.title ?? '') : '';
@@ -346,7 +400,7 @@ export function mountWall(
   function rebuildTracks(nextTracks: readonly WallTrack[], initial: boolean): void {
     if (disposed) return;
     const startedAt = initial ? mountStartedAt : performance.now();
-    const preservedRotation = hasWall ? cards.group.rotation.y : 0;
+    const preservedRotation = hasWall ? totalRotation() : 0;
     const previousFocus = focusIndex;
     const previousRippleTime = probe.rippleTime;
 
@@ -368,7 +422,10 @@ export function mountWall(
     }
 
     trackCount = nextTracks.length;
-    layout = computeWallLayout(nextTracks, { minimumColumns: minimumWallColumns(nextTracks.length) });
+    layout = computeWallLayout(nextTracks, {
+      rows: WALL_ROWS,
+      minimumColumns: minimumWallColumns(nextTracks.length),
+    });
     atlas = createCoverAtlas(layout.poses.length);
     cards = createCards(layout, atlas);
     cards.ripple.time.value = previousRippleTime;
@@ -385,10 +442,23 @@ export function mountWall(
     baseQuaternion.copy(camera.quaternion);
     camera.updateMatrixWorld();
 
-    cards.group.rotation.y = preservedRotation;
-    const degrees = ((Math.round((preservedRotation * 180) / Math.PI) % 360) + 360) % 360;
+    focusRotation = preservedRotation;
+    roamRotation = 0;
+    rotationVelocity = 0;
+    scrollVelocity = 0;
+    scrollLimit = scrollLimitFor(layout.rows, layout.cardHeight, layout.rowGap, camera.fov, 3.2);
+    scrollOffset = clampScroll(scrollOffset, scrollLimit);
+    applyWallTransform();
+    const degrees = ((Math.round((totalRotation() * 180) / Math.PI) % 360) + 360) % 360;
     probe.angle = degrees;
 
+    probe.rows = layout.rows;
+    probe.scrollLimit = scrollLimit;
+    probe.scrollOffset = scrollOffset;
+    probe.roamRotation = roamRotation;
+    probe.wallOffsetX = followX;
+    probe.wallOffsetY = followY + scrollOffset;
+    probe.dragging = dragging;
     probe.trackCount = trackCount;
     probe.fillCount = layout.poses.length - trackCount;
     probe.cardCount = layout.poses.length;
@@ -409,6 +479,7 @@ export function mountWall(
 
   const probe: WallProbe = {
     buildMs: 0,
+    rows: 0,
     cardCount: 0,
     trackCount: 0,
     fillCount: 0,
@@ -430,6 +501,12 @@ export function mountWall(
     parallaxYaw: 0,
     parallaxPitch: 0,
     parallaxIntensity: parallaxIntensity,
+    wallOffsetX: 0,
+    wallOffsetY: 0,
+    scrollOffset: 0,
+    scrollLimit: 0,
+    roamRotation: 0,
+    dragging: false,
     setParallaxIntensity(intensity: ParallaxIntensity): void {
       parallaxIntensity = intensity;
       probe.parallaxIntensity = intensity;
@@ -439,10 +516,13 @@ export function mountWall(
     },
     setAngle(degrees: number) {
       const radians = (degrees * Math.PI) / 180;
-      cards.group.rotation.y = radians;
-      probe.angle = degrees;
-      pumpIfAngleChanged();
-      setFocusAt(nearestFocusIndex(radians), false);
+      focusRotation = radians;
+      roamRotation = 0;
+      rotationVelocity = 0;
+      scrollVelocity = 0;
+      applyWallTransform();
+      applyRotationToUi(totalRotation());
+      setFocusAt(nearestFocusIndex(totalRotation()), false);
     },
     setTracks(tracks: readonly WallTrack[]): void {
       rebuildTracks(tracks, false);
@@ -463,7 +543,7 @@ export function mountWall(
       probe.coverQueue = 0;
       labels.dispose();
       detachParallax();
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      detachRoam();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
       if (hasWall) {
@@ -494,7 +574,7 @@ export function mountWall(
     setFocusAt(focusIndex + (event.key === 'ArrowRight' ? 1 : -1));
   }
 
-  function onPointerDown(event: PointerEvent): void {
+  function onTap(event: PointerEvent): void {
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -516,7 +596,21 @@ export function mountWall(
 
   rebuildTracks(initialTracks, true);
   const detachParallax = attachPointerParallax(renderer.domElement, onPointerMove, onPointerLeave);
-  renderer.domElement.addEventListener('pointerdown', onPointerDown);
+  const detachRoam = attachRoamInput(renderer.domElement, {
+    onDrag,
+    onTap,
+    onWheel,
+    onDragStart: () => {
+      dragging = true;
+      lastDragAt = 0;
+      probe.dragging = true;
+    },
+    onDragEnd: () => {
+      dragging = false;
+      lastDragAt = 0;
+      probe.dragging = false;
+    },
+  });
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);
   const frame = (): void => {
@@ -541,6 +635,50 @@ export function mountWall(
       lastAtlasFlushAt = now;
     }
     applyParallax(deltaMs);
+
+    const previousRotation = totalRotation();
+    const previousFollowX = followX;
+    const previousFollowY = followY;
+    const previousScroll = scrollOffset;
+
+    if (parallaxIntensity === 0) {
+      followX = 0;
+      followY = 0;
+    } else {
+      const target = followOffset(targetOffset, parallaxIntensity);
+      followX = exponentialSmooth(followX, target.x, deltaMs, SMOOTH_TAU_MS);
+      followY = exponentialSmooth(followY, target.y, deltaMs, SMOOTH_TAU_MS);
+    }
+
+    if (!dragging) {
+      const rotationStep = stepInertia(roamRotation, rotationVelocity, deltaMs, INERTIA_TAU_MS);
+      roamRotation = rotationStep.value;
+      rotationVelocity = rotationStep.velocity;
+      const scrollStep = stepInertia(scrollOffset, scrollVelocity, deltaMs, INERTIA_TAU_MS);
+      scrollOffset = clampScroll(scrollStep.value, scrollLimit);
+      scrollVelocity = scrollStep.velocity;
+    }
+
+    applyWallTransform();
+
+    const rotationChanged = Math.abs(totalRotation() - previousRotation) > 0.001;
+    if (rotationChanged) applyRotationToUi(totalRotation());
+    if (
+      rotationChanged ||
+      Math.abs(followX - previousFollowX) > 0.001 ||
+      Math.abs(followY - previousFollowY) > 0.001 ||
+      Math.abs(scrollOffset - previousScroll) > 0.001
+    ) {
+      updateLabels();
+    }
+
+    probe.wallOffsetX = followX;
+    probe.wallOffsetY = followY + scrollOffset;
+    probe.scrollOffset = scrollOffset;
+    probe.scrollLimit = scrollLimit;
+    probe.roamRotation = roamRotation;
+    probe.dragging = dragging;
+
     renderer.render(scene, camera);
     frameHandle = requestAnimationFrame(frame);
   };

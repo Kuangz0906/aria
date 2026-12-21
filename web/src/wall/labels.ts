@@ -20,6 +20,8 @@ export interface WallLabelFrame {
   layout: WallLayout;
   camera: THREE.PerspectiveCamera;
   rotationY: number;
+  offsetX: number;
+  offsetY: number;
   focusIndex: number;
 }
 
@@ -176,13 +178,14 @@ export function createWallLabels(container: HTMLElement): WallLabels {
 
   function update(frame: WallLabelFrame): number {
     if (disposed) return 0;
-    const { layout, camera, rotationY, focusIndex } = frame;
+    const { layout, camera, rotationY, offsetX, offsetY, focusIndex } = frame;
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     if (width <= 0 || height <= 0) return 0;
 
     camera.updateMatrixWorld();
     groupMatrix.makeRotationY(rotationY);
+    groupMatrix.setPosition(offsetX, offsetY, 0);
     const cosRotation = Math.cos(rotationY);
     const sinRotation = Math.sin(rotationY);
     const viewAngle = viewAngleFromRotation(rotationY);
@@ -244,8 +247,8 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       const centerZ = -sinRotation * localX + cosRotation * localZ;
       if (centerZ > camera.position.z + BEHIND_MARGIN) continue;
       center.set(
-        cosRotation * localX + sinRotation * localZ,
-        pose.y,
+        cosRotation * localX + sinRotation * localZ + offsetX,
+        pose.y + offsetY,
         centerZ,
       );
       cameraSpace.copy(center).applyMatrix4(camera.matrixWorldInverse);

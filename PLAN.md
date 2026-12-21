@@ -492,15 +492,16 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S35 漫游
 
-- [ ] 依赖：S34、S40。分支 `s35/roam`，自 `main`。
-- [ ] 只改：`web/src/wall/input.ts`、`web/src/wall/camera.ts`、`web/src/wall/pick.ts`
-- [ ] 唯一改动：滚轮、触控板横向滑动、按住左键拖拽都能让墙面沿环向转动，带惯性。拖拽与点击以 5 像素的位移阈值区分。
-- [ ] 可见结果：三种输入都能转墙。轻点仍然直接播放。
-- [ ] 单元：惯性衰减与帧率无关。阈值判定。
-- [ ] 实机：拖拽不会误触发播放。轻点会播放。
-- [ ] 性能：指标是拖拽期间的帧率和输入延迟。探针是 `probe fps --scenario drag`。基线是 S34。失败线是低于 55 FPS，或大于等于 50 毫秒。
-- 评审门：合并前操作者试拖拽。
-- pstack：Feature。
+- [x] 依赖：S34、S40。分支 `s35/roam`，自 `main`（合并入 main 前的 main 顶端为 `2e71fed`）。操作者实机试过 S34 后否掉"只改相机"的视差：墙本身必须跟着指针移动、铺满视口、并能纵向滚动。本片按这条反馈重做墙面运动，保留 S34 的相机 yaw/pitch 数学与探针字段。
+- [x] 只改：`web/src/wall/roam.ts`、`roam.test.ts`、`web/src/wall/input.ts`、`input.test.ts`、`web/src/wall/scene.ts`、`web/src/wall/labels.ts`、`web/src/wall/fill.ts`、`fill.test.ts`、`web/src/wall/layout.test.ts`、`PLAN.md`、`.agents/skills/verify-aria/features/roam.md`、`scripts/roam.mjs`、`SKILL.md`、`features/README.md`、两张证据截图。相机 `camera.ts`、`pick.ts` 未改。
+- [x] 唯一改动：新增纯函数模块 `roam.ts`，给出跟随系数、惯性积分、滚动钳制与视口内可见高度。墙的旋转拆为焦点拥有的 `focusRotation` 和漫游拥有的 `roamRotation`，墙的位置由跟随偏移加滚动偏移组成；`scene.ts` 是唯一写墙变换的地方。滚轮纵向驱动滚动速度、横向驱动旋转速度，拖拽直接改变旋转与滚动并留下惯性，速度钳在 ±6。指针跟随用 120 毫秒指数平滑，强度为零时硬归零。拖拽超过 5 像素才算拖，未超过才在 pointerup 命中并播放。墙固定 10 行，去掉固定暗角，标签投影跟随墙平移。
+- [x] 可见结果：带 `?fixture=2000` 打开，指针左右移动时墙跟着左右平移，滚轮上下滚动墙，拖拽让环面转动并带惯性，轻点仍聚焦并播放。`artifacts/roam.png` 是拖拽后的墙面截图。
+- [x] 单元：`npm run check` 退出 0（typecheck、lint、vitest 379 通过/10 跳过、Python 82、Node 28）。`roam.test.ts` 测符号、强度、60 与 144 帧率下 1 秒惯性偏差 0.80%（<1%）、钳制与滚动上限；`input.test.ts` 测 5 像素阈值两侧与 tap/drag 分流；S34 的 `camera.test.ts` 12 项未改仍全过。
+- [x] 实机：`node .agents/skills/verify-aria/scripts/roam.mjs` 的功能断言全过：`rows: 10`、`cardCount: 2000`、指针右 `wallOffsetX: 1.187`、左 `-1.171`、滚轮下 `scrollOffset` 从 0 到 `-1.912` 且 `scrollLimit: 3.152`、120 像素拖拽使 `roamRotation` 从 0 到 `-0.489` 而 `focusIndex` 保持 4、随后轻点变为 1846、控制台无错误、截图落盘。整条命令因帧率未过而退出 1，不是功能失败。
+- [ ] 性能：指标是拖拽期间的 rAF 帧率，探针是 `roam.mjs` 内 2 秒拖拽计时，失败线 55 FPS。实测 `fps: 44.02`，未过；同机静止墙约 53–54 FPS，说明这台机器当前被其他进程占用（采样时总 CPU 33%–47%），没有达到基线。回归的 `parallax.mjs` 同轮也只有 47.2 FPS、`maxStepRad: 0.024425`，同样未过。输入延迟未单独测，沿用既有偏差：`probe fps --scenario drag` 与 `probe input` 命令行探针仍未实现。
+- 评审门：合并前操作者试拖拽。停在分支上，未合并，未动 `main`。
+- pstack：Feature。no-comments 检查通过（新增代码零注释）。
+- 证据：命令 `npm run check`、`node .agents/skills/verify-aria/scripts/roam.mjs`、`node .agents/skills/verify-aria/scripts/parallax.mjs` 三条的输出如上；截图 `artifacts/roam.png` 与 `artifacts/parallax.png`。性能与实机的命令行探针仍是既有偏差，帧率只在该脚本的拖拽窗口内有效。
 
 #### S36 多层纵深、悬停与自动漫游
 

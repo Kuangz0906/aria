@@ -35,3 +35,93 @@ export function attachPointerParallax(
     element.removeEventListener('pointerleave', handleLeave);
   };
 }
+
+export function dragThresholdExceeded(
+  startX: number,
+  startY: number,
+  x: number,
+  y: number,
+  threshold = 5,
+): boolean {
+  const dx = x - startX;
+  const dy = y - startY;
+  return dx * dx + dy * dy > threshold * threshold;
+}
+
+export interface RoamInputHandlers {
+  onDrag: (dx: number, dy: number) => void;
+  onTap: (event: PointerEvent) => void;
+  onWheel: (deltaX: number, deltaY: number) => void;
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
+}
+
+export function attachRoamInput(
+  element: HTMLElement,
+  handlers: RoamInputHandlers,
+): () => void {
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let active = false;
+  let exceeded = false;
+
+  const handleDown = (event: PointerEvent): void => {
+    if (active) return;
+    active = true;
+    exceeded = false;
+    startX = event.clientX;
+    startY = event.clientY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    try {
+      element.setPointerCapture(event.pointerId);
+    } catch {
+      void 0;
+    }
+    handlers.onDragStart?.();
+  };
+
+  const handleMove = (event: PointerEvent): void => {
+    if (!active) return;
+    const dx = event.clientX - lastX;
+    const dy = event.clientY - lastY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    if (!exceeded && dragThresholdExceeded(startX, startY, event.clientX, event.clientY)) {
+      exceeded = true;
+    }
+    if (exceeded) handlers.onDrag(dx, dy);
+  };
+
+  const finish = (event: PointerEvent, tapped: boolean): void => {
+    if (!active) return;
+    active = false;
+    if (element.hasPointerCapture(event.pointerId)) element.releasePointerCapture(event.pointerId);
+    handlers.onDragEnd?.();
+    if (tapped && !exceeded) handlers.onTap(event);
+    exceeded = false;
+  };
+
+  const handleUp = (event: PointerEvent): void => finish(event, true);
+  const handleCancel = (event: PointerEvent): void => finish(event, false);
+  const handleWheel = (event: WheelEvent): void => {
+    event.preventDefault();
+    handlers.onWheel(event.deltaX, event.deltaY);
+  };
+
+  element.addEventListener('pointerdown', handleDown);
+  element.addEventListener('pointermove', handleMove);
+  element.addEventListener('pointerup', handleUp);
+  element.addEventListener('pointercancel', handleCancel);
+  element.addEventListener('wheel', handleWheel, { passive: false });
+
+  return () => {
+    element.removeEventListener('pointerdown', handleDown);
+    element.removeEventListener('pointermove', handleMove);
+    element.removeEventListener('pointerup', handleUp);
+    element.removeEventListener('pointercancel', handleCancel);
+    element.removeEventListener('wheel', handleWheel);
+  };
+}
