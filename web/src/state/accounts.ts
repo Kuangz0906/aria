@@ -113,6 +113,7 @@ export function loginReducer(state: LoginState, event: LoginEvent): LoginState {
 
 export interface AccountsStore {
   accounts: Account[];
+  loaded: boolean;
   modalOpen: boolean;
   login: LoginState;
   loadAccounts: () => Promise<void>;
@@ -164,11 +165,17 @@ export const useAccountsStore = create<AccountsStore>()((set, get) => {
 
   return {
     accounts: [],
+    loaded: false,
     modalOpen: false,
     login: initialLoginState,
     loadAccounts: async () => {
-      const result = await fetchAccounts();
-      if (result.ok) set({ accounts: result.accounts });
+      try {
+        const result = await fetchAccounts();
+        if (result.ok) set({ accounts: result.accounts, loaded: true });
+        else set({ loaded: true });
+      } catch {
+        set({ loaded: true });
+      }
     },
     openBind: () => {
       if (get().modalOpen) return;
