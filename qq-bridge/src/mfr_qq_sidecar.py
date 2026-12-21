@@ -44,6 +44,7 @@ HOST = "127.0.0.1"
 QR_TIMEOUT_SECONDS = 180
 MAX_LOGIN_SESSIONS = 20
 MAX_TRACKS = 2000
+SONG_CACHE_LIMIT = 2000
 DEFAULT_EXPIRATION_SECONDS = 7200
 COVER_SIZE = 300
 FALLBACK_ARTIST = "未知歌手"
@@ -190,6 +191,16 @@ def is_playable(song: Any) -> bool:
     return getattr(song, "status", None) == 0 and any(
         _file_size(song, size_field) > 0 for _, _, size_field in LEVELS
     )
+
+
+def remember_song(cache: dict[str, Any], song: Any, limit: int = SONG_CACHE_LIMIT) -> None:
+    """把曲目详情记进有界缓存，取流时省掉一次详情请求。"""
+    mid = getattr(song, "mid", "") or ""
+    if not isinstance(mid, str) or not mid or mid in cache:
+        return
+    if len(cache) >= limit:
+        cache.pop(next(iter(cache)))
+    cache[mid] = song
 
 
 def track_payload(song: Any, order: int) -> dict[str, Any]:
@@ -342,6 +353,8 @@ def create_app() -> FastAPI:
         status, content = failure_response(exc)
         return JSONResponse(status_code=status, content=content)
 
+    song_cache: dict[str, Any] = {}
+
     @application.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -452,6 +465,8 @@ def create_app() -> FastAPI:
         else:
             request = client.songlist.get_detail(songlist_id, num=100)
         songs = await _collect_songs(request, MAX_TRACKS)
+        for song in songs:
+            remember_song(song_cache, song)
         return {"tracks": [track_payload(song, order) for order, song in enumerate(songs)]}
 
     @application.post("/stream")
@@ -463,10 +478,13 @@ def create_app() -> FastAPI:
             raise unplayable_failure(track_id)
         client = _require_client()
         client.credential = credential
-        detail = await _call(client.execute(client.song.get_detail(track_id)))
-        song = getattr(detail, "track", None)
-        if song is None or not getattr(song, "mid", ""):
-            raise unplayable_failure(track_id)
+        song = song_cache.get(track_id)
+        if song is None:
+            detail = await _call(client.execute(client.song.get_detail(track_id)))
+            song = getattr(detail, "track", None)
+            if song is None or not getattr(song, "mid", ""):
+                raise unplayable_failure(track_id)
+            remember_song(song_cache, song)
         if not is_playable(song):
             raise unplayable_failure(track_id)
         level = resolve_quality(song, requested, track_id)
