@@ -97,6 +97,7 @@ async function run() {
     );
 
     await page.locator('button.account-entry').click();
+    await page.locator('button.account-login-qq').click();
     const qqButton = page.locator('button.bind-platform', { hasText: 'QQ 音乐' });
     await qqButton.waitFor({ state: 'visible', timeout: 5000 });
     const clickedAt = Date.now();

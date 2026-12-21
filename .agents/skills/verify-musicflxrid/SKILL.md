@@ -28,7 +28,7 @@ The harness is Node 22 plus Playwright from `devDependencies`, driving installed
 - `#server-status`, role `status`: connection text `正在连接本地服务`, `本地服务已连接`, or `本地服务未连接`.
 - `#probe-output`: JSON readout on pages opened with `?probe=1`; the same data is at `window.__probe.report()`.
 - `GET /api/health`: direct on 8787 or through the Vite proxy on 5173.
-- `button.account-entry`: topbar account entry (accessible name `账号` or `账号：<nickname>，<会员|普通>`); `.bind-modal` (role `dialog`, label `绑定音乐账号`), `button.bind-platform`, `img[data-qr="visible"]`, `[data-countdown]`, `button[aria-label="关闭"]`.
+- `button.account-entry`: topbar account entry (accessible name `账号` or `账号：<nickname>，<会员|普通>`); `.account-page` (role `dialog`, label `账号与登录`), `button.account-login-qq`, `button[aria-label="关闭账号界面"]`, `.account-steps`. The bind modal sits above the account page: `.bind-modal`, `button.bind-platform`, `img[data-qr="visible"]`, `[data-countdown]`, `button[aria-label="关闭"]`.
 - `.playlist-drawer` (role `dialog`, label `歌单导入`), `button.playlist-entry` (label `歌单导入`, topbar reopen entry), `button[aria-label="关闭歌单面板"]`, `[data-playlist-section="created"|"collected"]`, `input[type="checkbox"][data-playlist-id]`, `button.confirm-import`, `[role="progressbar"]`, `[data-total]`, `[role="alert"]`.
 - `?fixture=2000` renders the cylindrical wall; `.wall-host canvas` is the WebGL surface, `input.wall-slider` (label `旋转墙面`) rotates it, and `window.__wallProbe` reports `buildMs`, `cardCount`, `angle` and `rippleTime`.
 
@@ -50,6 +50,7 @@ Recipes:
 - Playlist import frame rate (stubbed routes): `node .agents/skills/verify-musicflxrid/scripts/verify.mjs app --scenario importing`
 - Playlist real login-pick-import (operator scan): `node .agents/skills/verify-musicflxrid/scripts/playlist-real.mjs`
 - Wall layout build, frame rate and 360 degrees: `node .agents/skills/verify-musicflxrid/scripts/wall-layout.mjs`
+- Standalone account page: `node .agents/skills/verify-musicflxrid/scripts/account-page.mjs`
 - Shared helper: `tests/e2e/lib/run-dev.mjs` exports `startDev()`, `waitForHttp(url, { deadline, child })`, `killTree(child)`, `WEB_URL`, `HEALTH_URL`.
 - Manual drive: run `npm run dev` in one terminal, `doctor.mjs` in another, then a Playwright script that launches Chrome or Edge, opens `http://127.0.0.1:5173/`, and waits for `#server-status` to read `本地服务已连接`.
 
@@ -57,7 +58,7 @@ Ports 5173 and 8787 are fixed, so two instances cannot run side by side. Stop yo
 
 ## Evidence
 
-- Artifact directory: `.agents/skills/verify-musicflxrid/artifacts/`. `verify.mjs boot` writes `artifacts/boot.png`, a viewport screenshot taken after `#server-status` reads `本地服务已连接`, showing the `MusicFlxRid` brand and the green status.
+- Artifact directory: `.agents/skills/verify-musicflxrid/artifacts/`. `verify.mjs boot` writes `artifacts/boot.png`, a viewport screenshot taken after `#server-status` reads `本地服务已连接`, showing the brand-free topbar and the green status.
 - Every script prints one JSON line on stdout. Keep that line and the exit code as proof.
 - Proof standards: drive the real user path in a real browser. Read the rendered `#server-status` text and the real `GET /api/health` response; do not call internal setters or test-only endpoints and do not mock the service. A boot proof carries both the screenshot and the JSON line. Performance numbers carry the sample window: 3 seconds of rAF frames, probe overhead judged on the median of 3 alternating rounds.
 - Record the command and the feature ID from `features/` with each artifact. A failed run reports `ok: false` with an `error` or `reasons` field and exit code `1`.
@@ -88,4 +89,5 @@ Ports 5173 and 8787 are fixed, so two instances cannot run side by side. Stop yo
 - `node .agents/skills/verify-musicflxrid/scripts/verify.mjs app --scenario importing` stubs `/api/playlists`, `/api/library` and the import job (9 polls of 500 ms) with 30 playlists, clicks `确认导入`, measures rAF frame stats over the last 300 frames ending at job completion, and writes `artifacts/importing.png`. Prints `{ ok, scenario: "importing", fps, limitFps: 55, frames, importElapsedMs, playlistCount, defaultChecked, progressValue, totalText, evidence }`, exits `0` or `1`.
 - `node .agents/skills/verify-musicflxrid/scripts/playlist-real.mjs` opens the real bind modal, saves the QR PNG to a temp directory and opens it with the OS viewer, waits up to 180 seconds for the operator scan, checks the drawer auto-opened with real playlists, imports the default-checked playlist (or the first one when none is checked), waits up to 180 seconds for `[data-total]`, reads the temp `library/library.json`, writes `artifacts/playlist-real.png`, and prints `{ ok, totalPlaylists, created, collected, defaultChecked, selectedCount, progressValue, totalText, libraryTracks, importMs, repoDataUnchanged, evidence }`, exits `0` or `1`.
 - `node .agents/skills/verify-musicflxrid/scripts/wall-layout.mjs` opens `?fixture=2000&probe=1` with its own dev and temp data dir, reads `window.__wallProbe.buildMs` and `cardCount`, waits 3 s for the shared frame report, sets angles 0/90/180/270 degrees, samples the WebGL canvas for background-free coverage at each angle, writes `artifacts/wall-<angle>.png`, checks the slider drives the wall, and clicks the wall for the ripple check and prints `{ ok, buildMs, buildLimitMs, cardCount, fps, fpsLimit, coverage, angleViaSlider, sliderLabel, rippleTime, consoleErrors, evidence, evidenceExists }`, exits `0` or `1`.
+- `node .agents/skills/verify-musicflxrid/scripts/account-page.mjs` starts dev with `MFR_DEV_FAKE_LOGIN=1` and a temp data dir, checks no `MusicFlxRid` text remains, opens the account page from the topbar, checks the four instruction steps, opens the bind modal, checks Escape leaves the page open and closing it restores focus to the entry, then completes a fake login and checks the page auto-closes and the playlist drawer appears. Writes `artifacts/account-page.png` and prints `{ ok, brandAbsent, pageShown, steps, bindOpened, escapeKeptPage, pageClosed, focusRestored, successAutoClosed, drawerOpened, consoleErrors, evidence, evidenceExists }`, exits `0` or `1`.
 - `tests/e2e/lib/run-dev.mjs` is the shared module those scripts import. It is not run directly.

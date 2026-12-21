@@ -163,6 +163,7 @@ async function run() {
     );
 
     await page.locator('button.account-entry').click();
+    await page.locator('button.account-login-qq').click();
     await page.locator('.bind-modal').getByText(CREDENTIAL_NOTE, { exact: true }).waitFor({ state: 'visible' });
     result.focusInModal = await page.evaluate(() => {
       const dialog = globalThis.document.querySelector('.bind-modal');
@@ -197,9 +198,12 @@ async function run() {
       accessibleName.includes(TEST_ACCOUNT.nickname) && accessibleName.includes('会员');
     result.evidence = 'artifacts/qr-states-success.png';
     await page.screenshot({ path: join(process.cwd(), '.agents/skills/verify-musicflxrid/artifacts/qr-states-success.png') });
+    await page.locator('button[aria-label="关闭歌单面板"]').click();
+    await page.locator('.playlist-drawer').waitFor({ state: 'detached', timeout: 5000 });
 
     mode = 'network';
     await entry.click();
+    await page.locator('button.account-login-qq').click();
     await page.locator('button.bind-platform', { hasText: '重新绑定' }).click();
     await page.getByText('登录失败').waitFor({ state: 'visible', timeout: 8000 });
     result.networkFailedShown = await page.getByText('网络异常，请检查网络后重试').isVisible();
@@ -217,17 +221,22 @@ async function run() {
     await page.keyboard.press('Escape');
     await page.locator('.bind-modal').waitFor({ state: 'detached', timeout: 5000 });
     result.escapeClosed = true;
+    await page.locator('button[aria-label="关闭账号界面"]').click();
+    await page.locator('.account-page').waitFor({ state: 'detached', timeout: 5000 });
     result.focusRestored = await page.evaluate(
       () => globalThis.document.activeElement?.classList.contains('account-entry') ?? false,
     );
 
     mode = 'countdown';
     await entry.click();
+    await page.locator('button.account-login-qq').click();
     await page.locator('button.bind-platform', { hasText: '重新绑定' }).click();
     await page.getByText('二维码已过期').waitFor({ state: 'visible', timeout: 8000 });
     result.countdownExpired = await page.getByRole('button', { name: '刷新二维码' }).isVisible();
     await page.locator('button[aria-label="关闭"]').click();
     await page.locator('.bind-modal').waitFor({ state: 'detached', timeout: 5000 });
+    await page.locator('button[aria-label="关闭账号界面"]').click();
+    await page.locator('.account-page').waitFor({ state: 'detached', timeout: 5000 });
 
     const after = await snapshotDir(dataDir);
     result.dataUnchanged = before === after;
