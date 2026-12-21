@@ -6,6 +6,8 @@ import { BindModal } from './ui/account/BindModal.tsx';
 import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
 import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
+import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
+import { mountWall } from './wall/scene.ts';
 
 type Connection = 'connecting' | 'connected' | 'disconnected';
 
@@ -26,6 +28,20 @@ export function App() {
   }, [loadAccounts]);
 
   useEffect(() => attachLoginAutoOpen(), []);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('fixture') !== '2000') return undefined;
+    const app = document.querySelector('.app');
+    if (app === null) return undefined;
+    const host = document.createElement('div');
+    host.className = 'wall-host';
+    app.prepend(host);
+    const probe = mountWall(host, FIXTURE_2000);
+    return () => {
+      probe.dispose();
+      host.remove();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
