@@ -44,3 +44,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Health endpoint](./health-endpoint.md) covers `GET /api/health` direct on 8787, through the Vite proxy, and its unavailable state.
 - [Dev boot](./dev-boot.md) covers one-command dev launch, readiness, the scripted boot proof, probe reports and probe overhead.
 - [Vault](./vault.md) covers the encrypted credential vault in `data/vault/`, accounts across restart, the env-gated dev fake login, the corrupt-vault 500 and plaintext-free startup logs.
+- [QQ adapter](./qq-adapter.md) covers the `qq` provider registration, the loopback token-checked Python sidecar, the recorded contract suite, request throttling, error mapping, the operator-scan real contract and the latency bench.
