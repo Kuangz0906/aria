@@ -27,7 +27,7 @@ describe('createStreamUrlCache', () => {
   });
 
   it('treats an entry as missing when expiresAt is not after now', () => {
-    let now = 2_000;
+    const now = 2_000;
     const cache = createStreamUrlCache({ now: () => now });
 
     cache.set('qq:tr-1', 'high', stream({ expiresAt: 2_000 }));
