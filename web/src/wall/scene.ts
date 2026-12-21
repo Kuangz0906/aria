@@ -198,7 +198,8 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
   const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
   const labels = createWallLabels(container);
 
-  const MAX_CONCURRENT = 4;
+  const MAX_CONCURRENT = 2;
+  const MAX_LOAD_HALF_COLUMNS = 20;
   const PUMP_ANGLE_STEP = (6 * Math.PI) / 180;
   const ATLAS_FLUSH_MS = 300;
 
@@ -242,6 +243,7 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
       loaded: covered,
       failed,
       limit: available,
+      maxDistance: layout.angularStep * MAX_LOAD_HALF_COLUMNS,
     });
     for (const request of requests) {
       const requestGeneration = generation;
@@ -262,7 +264,8 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
         if (requestGeneration !== generation) return;
         finish();
         if (disposed) return;
-        atlas.assign(request.index, image);
+        const evicted = atlas.assign(request.index, image);
+        if (evicted !== undefined) loaded.delete(evicted);
         loaded.add(request.index);
         probe.coverLoaded = loaded.size;
         probe.placeholderCount = countPlaceholders();
@@ -529,6 +532,7 @@ export function mountWall(container: HTMLElement, initialTracks: readonly WallTr
     probe.rippleTime = cards.ripple.time.value;
     let opacityChanged = false;
     for (const index of loaded) {
+      if (atlas.uvScale[index * 2] === 0) continue;
       const value = atlas.opacity[index];
       if (value < 1) {
         atlas.opacity[index] = Math.min(1, value + deltaMs / 300);

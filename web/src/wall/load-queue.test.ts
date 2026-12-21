@@ -143,4 +143,13 @@ describe('planCoverLoads', () => {
     expect(narrow[1]?.tier).toBe('small');
     expect(wide.every((request) => request.tier === 'large')).toBe(true);
   });
+
+  it('drops poses beyond maxDistance', () => {
+    const result = planCoverLoads({
+      ...base,
+      poses: [pose(0, 0.1), pose(1, 0.5), pose(2, Math.PI - 0.1)],
+      maxDistance: 0.4,
+    });
+    expect(result.map((request) => request.index)).toEqual([0]);
+  });
 });

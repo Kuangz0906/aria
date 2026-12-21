@@ -7,7 +7,7 @@ export interface CoverAtlas {
   uvScale: Float32Array;
   opacity: Float32Array;
   slotOf: (index: number) => number | undefined;
-  assign: (index: number, image: CanvasImageSource) => void;
+  assign: (index: number, image: CanvasImageSource) => number | undefined;
   flush: () => void;
   dispose: () => void;
 }
@@ -60,8 +60,9 @@ export function createCoverAtlas(
     opacity[index] = 0;
   }
 
-  function assign(index: number, image: CanvasImageSource): void {
+  function assign(index: number, image: CanvasImageSource): number | undefined {
     let slot = slotOfIndex.get(index);
+    let evictedIndex: number | undefined;
     if (slot === undefined) {
       if (slotOfIndex.size < slotCount) {
         slot = nextSlot;
@@ -76,7 +77,7 @@ export function createCoverAtlas(
           }
         }
         slot = oldestSlot;
-        const evictedIndex = indexAtSlot.get(slot);
+        evictedIndex = indexAtSlot.get(slot);
         if (evictedIndex !== undefined) {
           slotOfIndex.delete(evictedIndex);
           release(evictedIndex);
@@ -96,6 +97,7 @@ export function createCoverAtlas(
     setUv(index, slot);
     opacity[index] = 0;
     pendingUpload = true;
+    return evictedIndex;
   }
 
   return {
