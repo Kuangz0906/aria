@@ -133,8 +133,9 @@ describe('fetchWallLibrary', () => {
       ],
     });
     expect(fetchStub).toHaveBeenCalledTimes(1);
-    expect(String(fetchStub.mock.calls[0]?.[0])).toBe('/api/library');
-    const init = (fetchStub.mock.calls[0] as unknown[])[1] as RequestInit;
+    const calls = fetchStub.mock.calls as unknown[][];
+    expect(String(calls[0]?.[0])).toBe('/api/library');
+    const init = calls[0]?.[1] as RequestInit;
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
