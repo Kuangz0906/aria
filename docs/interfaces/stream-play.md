@@ -116,6 +116,19 @@ export interface PlaybackState {
   message: string | null;
 }
 
+export interface PlaybackAudioElement {
+  src: string;
+  currentTime: number;
+  preload: string;
+  play(): Promise<void>;
+  pause(): void;
+  removeAttribute(name: string): void;
+  load(): void;
+  addEventListener(type: string, listener: (event: Event) => void): void;
+  removeEventListener(type: string, listener: (event: Event) => void): void;
+  remove(): void;
+}
+
 export interface PlaybackController {
   play(trackId: string): Promise<boolean>;
   stop(): void;
@@ -123,13 +136,16 @@ export interface PlaybackController {
   dispose(): void;
 }
 
+export function isPlaybackState(value: unknown): value is PlaybackState;
+
 export function createPlaybackController(options?: {
   fetchStream?: (trackId: string) => Promise<StreamResult>;
-  createAudio?: () => HTMLAudioElement;
+  createAudio?: () => PlaybackAudioElement;
   dispatch?: (state: PlaybackState) => void;
-  now?: () => number;
 }): PlaybackController;
 ```
+
+（实现注：`createAudio` 用结构类型 `PlaybackAudioElement` 而非 `HTMLAudioElement`，默认实现创建 `<audio data-mfr-audio>`，Node 单测注入假元素。`isPlaybackState` 供 `App.tsx` 在读取 `CustomEvent.detail` 时校验。）
 
 行为：
 
