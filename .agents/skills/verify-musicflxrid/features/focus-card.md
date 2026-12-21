@@ -30,6 +30,8 @@ Preconditions:
 ## Gotchas
 
 - The progress bar is decorative until S40 wires playback; do not read it as a real seek position.
+- Once the wall has tracks and the playlist drawer is open there are two `[role="progressbar"]` elements: `.focusbar__progress` (`播放进度`) and `.import-progress__bar` (`导入进度`). Scripts must target the class, not the bare role.
+- After the S33 bounded cover window, the focused card shows its real fixture cover instead of an evicted placeholder, so the centre/flank dimming read is stronger and stable: latest run read centre `117.05`, flank `48.97`, `fps: 138.91`.
 - The fixture covers are numbered SVG colour blocks, so the enlarged focus card shows its index as the stand-in for album art.
 - Brightness is a shader uniform updated when focus changes; the screenshot is the proof of dimming, not an instance-colour readback.
 - The S31 wall styling (no topbar, no card border, no title strip, zero gap, covers flush to the card) is intentional and stays; the WebGL outline around the focused card is the only new edge in S32.

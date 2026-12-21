@@ -35,3 +35,4 @@ Preconditions:
 - At 144 Hz the probe keeps 300 frames, about 2.1 seconds; the script waits 3 seconds before reading the report.
 - The fixture path is a dev hook in `web/src/App.tsx` and is outside S30's original "only change" list. Later slices that mount the wall for real data should replace it.
 - The probe overlay is part of the screenshots because `?probe=1` is used for the frame-rate read; the wall itself is unchanged by it.
+- Since S33 the fixture screenshots show loaded SVG covers, projected labels and the focused card on top of the ring; the coverage number still proves only that non-background pixels fill the viewport. Latest run: `buildMs: 97.2`, `fps: 143.99`, `rippleTime: 0.1235`, coverage `1` at all four angles.

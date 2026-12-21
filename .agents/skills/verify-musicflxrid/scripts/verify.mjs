@@ -332,7 +332,7 @@ async function runPlaylist() {
     const total = page.locator('[data-total]');
     await total.waitFor({ state: 'visible', timeout: 15_000 });
     result.totalText = (await total.textContent())?.trim() ?? null;
-    result.progressValue = await page.locator('[role="progressbar"]').getAttribute('aria-valuenow');
+    result.progressValue = await page.locator('.import-progress__bar').getAttribute('aria-valuenow');
 
     const libraryPath = join(dataDir, 'library', 'library.json');
     if (existsSync(libraryPath)) {
@@ -437,7 +437,20 @@ async function runImporting() {
     const { page } = session;
     const totalPlaylists = 9;
     let polls = 0;
-    const tracks = Array.from({ length: 42 }, (_, index) => ({ id: `qq:t-${index}` }));
+    const tracks = Array.from({ length: 42 }, (_, index) => ({
+      id: `qq:t-${index}`,
+      provider: 'qq',
+      remoteId: `t-${index}`,
+      name: `测试歌曲 ${index + 1}`,
+      artists: ['测试歌手'],
+      album: '测试专辑',
+      coverUrl: TINY_PNG,
+      durationMs: 180000,
+      playable: true,
+      playlistIds: ['qq:pl-created-0'],
+      order: index,
+      playlistOrders: { 'qq:pl-created-0': index },
+    }));
     await page.route('**/api/library**', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -504,7 +517,7 @@ async function runImporting() {
     await total.waitFor({ state: 'visible', timeout: 20_000 });
     result.importElapsedMs = Date.now() - startedAt;
     result.totalText = (await total.textContent())?.trim() ?? null;
-    result.progressValue = await page.locator('[role="progressbar"]').getAttribute('aria-valuenow');
+    result.progressValue = await page.locator('.import-progress__bar').getAttribute('aria-valuenow');
     const report = await page.evaluate(() => globalThis.__probe?.report() ?? null);
     if (report === null) {
       throw new Error('window.__probe is missing');

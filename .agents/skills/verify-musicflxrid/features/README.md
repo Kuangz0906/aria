@@ -52,3 +52,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Wall layout](./wall-layout.md) covers the 2000-card closed cylindrical wall, placeholder colours and note glyph, the debug rotation slider, scene build time, frame rate and 360-degree screenshots.
 - [Cover loading](./cover-loading.md) covers the distance-priority load queue, the 300 ms fade, failed and placeholder states, the no-cache passthrough route and its SSRF guard, and frame rate and input latency during loading.
 - [Focus card](./focus-card.md) covers the enlarged centred card with its highlight outline, the brightness falloff with angular distance, the info strip and progress bar, arrow-key focus switching and sweep frame rate.
+- [Wall live data](./wall-live-data.md) covers the live `/api/library` wall, minimum decorative fill, the unbound `绑定音乐账号` guide card, projected title/artist/badge labels, live growth during import, and the 2000-cover sweep frame rate.
