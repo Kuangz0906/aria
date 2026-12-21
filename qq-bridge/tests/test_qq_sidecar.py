@@ -106,6 +106,17 @@ class TrackPayloadTest(unittest.TestCase):
         self.assertFalse(sidecar.is_playable(self.make_song(file=make_file())))
         self.assertFalse(sidecar.is_playable(self.make_song(file=make_file(mp3_320=1), status=-1)))
 
+    def test_remember_song_skips_empty_and_evicts_oldest(self):
+        cache: dict[str, object] = {}
+        sidecar.remember_song(cache, self.make_song(mid=""))
+        self.assertEqual(cache, {})
+        sidecar.remember_song(cache, self.make_song(mid="a"), limit=2)
+        sidecar.remember_song(cache, self.make_song(mid="b"), limit=2)
+        sidecar.remember_song(cache, self.make_song(mid="a"), limit=2)
+        self.assertEqual(list(cache.keys()), ["a", "b"])
+        sidecar.remember_song(cache, self.make_song(mid="c"), limit=2)
+        self.assertEqual(list(cache.keys()), ["b", "c"])
+
     def test_artists_fall_back_when_no_names(self):
         for singers in ([], [SimpleNamespace(name="")], [SimpleNamespace(name="  ")]):
             with self.subTest(singers=singers):
