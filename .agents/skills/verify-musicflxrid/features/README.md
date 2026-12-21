@@ -8,7 +8,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Nothing is listening on `127.0.0.1:5173` or `127.0.0.1:8787`. Before launch, `node .agents/skills/verify-musicflxrid/scripts/doctor.mjs` exits `1` with `ok: false` and empty `listeners`.
 - The scripts launch `npm run dev` themselves and stop that process tree before exiting. Drive only the instance your run started.
 - `data/` may stay empty; the app shell, health endpoint and probe need no seed data, login or vault.
-- Ports 5173 and 8787 are fixed and the Vite proxy targets 8787. Two instances cannot run side by side.
+- Ports 5173 and 8787 are fixed and the Vite proxy targets 8787. Two instances cannot run side by side. The vault check uses port 8797 and a temp data dir, so port 8797 must be free as well.
 
 ## Driving conventions
 
@@ -43,3 +43,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [App shell](./app-shell.md) covers the topbar brand, connection status states, and the `?probe=1` overlay.
 - [Health endpoint](./health-endpoint.md) covers `GET /api/health` direct on 8787, through the Vite proxy, and its unavailable state.
 - [Dev boot](./dev-boot.md) covers one-command dev launch, readiness, the scripted boot proof, probe reports and probe overhead.
+- [Vault](./vault.md) covers the encrypted credential vault in `data/vault/`, accounts across restart, the env-gated dev fake login, the corrupt-vault 500 and plaintext-free startup logs.

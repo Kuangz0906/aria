@@ -20,7 +20,8 @@
     "test:node": "node --test tools/validate/netease-chain.test.ts",
     "m0:qq": "uv run --project qq-bridge python qq-bridge/src/m0_qq_chain.py",
     "m0:netease": "node tools/validate/netease-chain.ts",
-    "m0:play": "uv run --project qq-bridge python tools/validate/browser-play/serve.py"
+    "m0:play": "uv run --project qq-bridge python tools/validate/browser-play/serve.py",
+    "data:pull": "tsx scripts/data-pull.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",

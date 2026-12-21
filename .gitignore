@@ -10,6 +10,7 @@ __pycache__/
 
 # 本地数据：账号凭证（加密）、曲库、封面缓存，一律不进版本库
 data/
+.data-pull-staging/
 
 # 本地环境
 .env
