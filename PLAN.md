@@ -14,7 +14,7 @@
 - M0 技术验证排在所有界面代码之前，对应 PRD §9.5。QQ 音乐链路必须通过，网易云限时一次。
 - M2、M3 的切片写在最后，会随 M0 和 M1 的实测结果修订。
 
-这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13、S20、S21 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
+这份计划曾是纯计划。2026-12-20 起操作者逐片说"开始"，M0 的 S01 至 S04 与 M1 的 S10 至 S13、S20 至 S22 已按三框执行并并入 `main`；S05 进行中。其余切片仍未动工。
 
 怎么用。
 
@@ -355,13 +355,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S22 导入管线与曲库存储 ★
 
-- [ ] 依赖：S20、S13。分支 `s22/library-import`，自 `main`。
-- [ ] 只改：`server/src/library/**`、`server/src/http/library.ts`
-- [ ] 唯一改动：`POST /api/library/import` 分页拉取所选歌单并写入曲库。按"平台加歌曲 ID"去重，不同平台的同名歌曲都保留。标记不可播放。提供进度查询。
-- [ ] 可见结果：用 HTTP 调用导入一个歌单后，`GET /api/library` 返回歌曲。数量与歌单曲目数一致，或写明差值原因。
-- [ ] 单元：假适配器下的分页、部分失败、去重合并、不可播放标记、移除歌单只删独占歌曲。先写测试，再实现。
-- [ ] 实机：真实账号导入一个歌单。
-- [ ] 性能：指标是 1000 首的导入耗时。探针是导入日志里的计时。基线是 S02 单页耗时乘页数。失败线是大于 30 秒。
+- [x] 依赖：S20、S13。分支 `s22/library-import`，自 `main`。
+- [x] 只改：`server/src/library/**`、`server/src/http/library.ts`
+- [x] 唯一改动：`POST /api/library/import` 分页拉取所选歌单并写入曲库。按"平台加歌曲 ID"去重，不同平台的同名歌曲都保留。标记不可播放。提供进度查询。
+- [x] 可见结果：用 HTTP 调用导入一个歌单后，`GET /api/library` 返回歌曲。数量与歌单曲目数一致，或写明差值原因。
+- [x] 单元：假适配器下的分页、部分失败、去重合并、不可播放标记、移除歌单只删独占歌曲。先写测试，再实现。
+- [x] 实机：真实账号导入一个歌单。
+- [x] 性能：指标是 1000 首的导入耗时。探针是导入日志里的计时。基线是 S02 单页耗时乘页数。失败线是大于 30 秒。
+- 证据（2026-12-21）：提交 `c15311a`（曲库存储、导入器与路由）、`7676103`（开发模式假适配器兼作 `qq`）、`8cb12ee`（验证脚本与特性文档），合并 `dbe5557`。越界文件（不在原"只改"清单）：`shared/src/domain.ts`（新增 `LibraryTrack`）、`server/src/index.ts`（启动加载曲库、挂载路由、`MFR_DEV_FAKE_LOGIN=1` 时一个假适配器同时注册为 `fake` 与 `qq` 并跳过侧车预热）、项目验证 skill（`library-check.mjs`、`library-real.mts`、`features/library-import.md`、`features/README.md`、`SKILL.md`）。architect 选型：单文件 JSON `data/library/library.json`（版本 1，临时文件加 rename 原子写，写入串行化，写盘成功才提交内存，加载时校验结构，损坏文件不覆盖并返回 500 `libraryUnavailable`）胜过 SQLite（2000 首以内不需要事务与索引，Node 无内置稳定 SQLite 绑定，避免新增原生依赖）；曲目按 `track.id`（含平台前缀）去重，多歌单歌曲保留 `playlistIds` 与 `playlistOrders`，移除歌单只删无剩余归属的曲目。单元：`npm run check` 退出 0（vitest 183 通过 / 10 跳过，Python 82，Node 28）；新增 53 个测试（store 14、importer 17、HTTP 22），覆盖去重、跨平台同名保留、不可播放标记、独占移除、部分失败继续、单任务互斥、任务历史 20 条上限、凭证不入任务与日志、损坏文件不覆盖、1000 首桩导入。实机：`library-real.mts` 用 `data/m0/qq-credential.json` 临时保险箱导入真实账号歌单，最小歌单 21 首全部入库（`importedTracks` 21、`libraryTracks` 21、1068ms），最大歌单 821 首全部入库（821/821、8 首标为不可播放、5011ms），`data/` 未变；`library-check.mjs` 在 8799 端口用假适配器跑通列表、导入一个与两个歌单、进度、`GET /api/library`（3 首与 5 首）、删除歌单（删 3 首独占、留 2 首）、`library.json` 版本 1 与无凭证泄漏，退出 0。性能：指标 1000 首导入耗时，探针为导入日志计时；1000 首桩导入日志 12ms（<30 秒）；真实 821 首 5011ms，按 S20 实测每页约 523ms（562 首 6 页 3137ms）折合 9 页约 4.7 秒，实测约 1.07 倍基线，外推 1000 首约 6.1 秒，失败线 30 秒内。偏差：侧车 `/playlist/tracks` 内部按 100 首一页分页（上限 2000 首），导入管线按歌单逐个拉取并在每个歌单后落盘，Node 侧没有逐页调用，因为适配器接口只有整歌单方法；`GET /api/playlists` 与 `DELETE /api/library/playlists/:id` 在 S22 一并提供，供 S23 面板与 S25 移除使用；本切片无评审门，未跑 interrogate。
 - pstack：Feature、tdd、architect。architect 定曲库存储的选型。2000 首以内建议 JSON 加原子写，SQLite 留作后备。
 
 #### S23 歌单勾选面板 ★
