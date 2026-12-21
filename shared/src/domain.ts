@@ -36,6 +36,10 @@ export interface Track {
   order: number;
 }
 
+export interface LibraryTrack extends Track {
+  playlistOrders: Record<string, number>;
+}
+
 export type Quality = 'auto' | 'standard' | 'high' | 'lossless' | 'hires';
 export type ResolvedQuality = Exclude<Quality, 'auto'>;
 
