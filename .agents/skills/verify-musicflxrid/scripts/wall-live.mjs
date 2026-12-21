@@ -68,6 +68,7 @@ async function run() {
     badgeAbsent: false,
     labelEllipsis: false,
     labelGradient: false,
+    labelHierarchy: false,
     titleMatchesLibrary: false,
     consoleErrors: [],
     evidence: ['artifacts/wall-live-guide.png', 'artifacts/wall-live.png'],
@@ -204,6 +205,9 @@ async function run() {
       const artist = sample.querySelector('.wall-card-label__artist');
       const style = globalThis.getComputedStyle(sample);
       const titleStyle = title instanceof HTMLElement ? globalThis.getComputedStyle(title) : null;
+      const artistStyle = artist instanceof HTMLElement ? globalThis.getComputedStyle(artist) : null;
+      const titleSize = titleStyle === null ? 0 : Number.parseFloat(titleStyle.fontSize);
+      const artistSize = artistStyle === null ? 0 : Number.parseFloat(artistStyle.fontSize);
       return {
         trackCount: probe?.trackCount ?? null,
         fillCount: probe?.fillCount ?? null,
@@ -215,6 +219,13 @@ async function run() {
         badgeAbsent: globalThis.document.querySelector('.wall-card-label__badge') === null,
         ellipsis: titleStyle?.textOverflow === 'ellipsis' && titleStyle.whiteSpace === 'nowrap',
         gradient: style.backgroundImage.includes('linear-gradient'),
+        hierarchy:
+          titleStyle !== null &&
+          artistStyle !== null &&
+          titleSize >= artistSize * 1.4 &&
+          Number(titleStyle.fontWeight) >= 600 &&
+          Number(artistStyle.fontWeight) <= 500 &&
+          Number.parseFloat(artistStyle.letterSpacing) > 0,
       };
     });
     result.wallTrackCount = wall.trackCount;
@@ -226,6 +237,7 @@ async function run() {
     result.badgeAbsent = wall.badgeAbsent === true;
     result.labelEllipsis = wall.ellipsis === true;
     result.labelGradient = wall.gradient === true;
+    result.labelHierarchy = wall.hierarchy === true;
     result.titleMatchesLibrary =
       typeof wall.title === 'string' && libraryTracks.some((track) => track.name === wall.title);
 
@@ -254,6 +266,7 @@ async function run() {
       result.badgeAbsent &&
       result.labelEllipsis &&
       result.labelGradient &&
+      result.labelHierarchy &&
       result.titleMatchesLibrary &&
       result.consoleErrors.length === 0 &&
       existsSync(guideScreenshotPath) &&

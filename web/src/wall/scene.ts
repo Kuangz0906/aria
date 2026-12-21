@@ -78,7 +78,7 @@ function injectStyle(): HTMLStyleElement {
       width: 256px;
       height: 256px;
       overflow: hidden;
-      background: linear-gradient(to top, rgb(0 0 0 / 0.82) 0%, rgb(0 0 0 / 0.45) 24%, transparent 52%);
+      background: linear-gradient(to top, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.66) 16%, rgb(0 0 0 / 0.32) 34%, rgb(0 0 0 / 0.08) 48%, transparent 60%);
       pointer-events: none;
       transform-origin: 0 0;
       backface-visibility: hidden;
@@ -86,32 +86,35 @@ function injectStyle(): HTMLStyleElement {
     }
     .wall-card-label__meta {
       position: absolute;
-      right: 14px;
-      bottom: 14px;
-      left: 14px;
+      right: 18px;
+      bottom: 16px;
+      left: 18px;
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      gap: 6px;
       min-width: 0;
     }
     .wall-card-label__title {
       overflow: hidden;
       color: #ffffff;
-      font-size: 22px;
-      font-weight: 650;
-      line-height: 1.25;
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: 0.015em;
       white-space: nowrap;
       text-overflow: ellipsis;
-      text-shadow: 0 1px 6px rgb(0 0 0 / 0.78), 0 0 2px rgb(0 0 0 / 0.8);
+      text-shadow: 0 1px 2px rgb(0 0 0 / 0.55), 0 6px 18px rgb(0 0 0 / 0.35);
     }
     .wall-card-label__artist {
       overflow: hidden;
-      color: #d7dce6;
-      font-size: 14px;
-      line-height: 1.3;
+      color: rgb(226 232 240 / 0.72);
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.35;
+      letter-spacing: 0.06em;
       white-space: nowrap;
       text-overflow: ellipsis;
-      text-shadow: 0 1px 4px rgb(0 0 0 / 0.75);
+      text-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
     }
     .wall-slider {
       position: fixed;
