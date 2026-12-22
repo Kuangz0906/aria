@@ -11,6 +11,7 @@ import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
 import { FocusBar } from './ui/focusbar/FocusBar.tsx';
 import { PlayBar } from './ui/playbar/PlayBar.tsx';
 import { useCoverAccent } from './ui/playbar/useCoverAccent.ts';
+import { QueuePanel } from './ui/queue/QueuePanel.tsx';
 import { coverSourceUrl } from './wall/texture.ts';
 import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
 import type { CSSProperties } from 'react';
@@ -32,6 +33,7 @@ const STATUS_TEXT: Record<Connection, string> = {
 const RETRY_MS = 500;
 const NOTICE_MS = 2500;
 const UNPLAYABLE_NOTICE = '该歌曲不可播放';
+const NEED_PLAYBACK_NOTICE = '请先播放一首歌曲';
 const EMPTY_TRACKS: readonly WallTrack[] = [];
 
 export function App() {
@@ -40,6 +42,7 @@ export function App() {
   const [accountPageOpen, setAccountPageOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [controller, setController] = useState<PlaybackController | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
   const accounts = useAccountsStore((state) => state.accounts);
@@ -48,6 +51,7 @@ export function App() {
   const wallTracks = useLibraryStore((state) => state.wallTracks);
   const loadWall = useLibraryStore((state) => state.loadWall);
   const probeRef = useRef<WallProbe | null>(null);
+  const queueButtonRef = useRef<HTMLButtonElement | null>(null);
   const appliedTracksRef = useRef<readonly WallTrack[] | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -67,6 +71,13 @@ export function App() {
       setNotice(null);
     }, NOTICE_MS);
   }, []);
+
+  const closeQueue = useCallback(() => {
+    setQueueOpen(false);
+    requestAnimationFrame(() => queueButtonRef.current?.focus());
+  }, []);
+
+  const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
 
   useEffect(
     () => () => {
@@ -139,6 +150,13 @@ export function App() {
           }
           void playback.play(pick.track.id);
         },
+        onPlayNext: (pick) => {
+          if (!pick.track.playable) {
+            showNotice(UNPLAYABLE_NOTICE);
+            return;
+          }
+          if (!playback.playNext(pick.track.id)) showNotice(NEED_PLAYBACK_NOTICE);
+        },
       };
     }
     const probe = mountWall(host, initialTracks, options);
@@ -202,7 +220,23 @@ export function App() {
       <div className="scene" aria-hidden="true" />
       {(wallFixture || visibleTracks.length > 0) && <FocusBar accent={coverAccent} />}
       {!wallFixture && visibleTracks.length > 0 && (
-        <PlayBar controller={controller} tracks={visibleTracks} accent={coverAccent} />
+        <PlayBar
+          controller={controller}
+          tracks={visibleTracks}
+          accent={coverAccent}
+          queueOpen={queueOpen}
+          onToggleQueue={toggleQueue}
+          queueButtonRef={queueButtonRef}
+        />
+      )}
+      {!wallFixture && visibleTracks.length > 0 && (
+        <QueuePanel
+          controller={controller}
+          tracks={visibleTracks}
+          open={queueOpen}
+          onClose={closeQueue}
+          accent={coverAccent}
+        />
       )}
       <div
         className={`wall-notice${notice !== null ? ' wall-notice--visible' : ''}`}

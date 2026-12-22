@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WallTrack } from '../wall/layout.ts';
-import { EMPTY_QUEUE, createQueue, queueCurrent, queueMove } from './queue.ts';
+import { EMPTY_QUEUE, createQueue, queueCurrent, queueMove, queuePlayNext } from './queue.ts';
 
 function track(id: string, playable = true): WallTrack {
   return {
@@ -88,5 +88,65 @@ describe('queueMove', () => {
     expect(same.index).toBe(0);
     expect(same.tracks.map((item) => item.id)).toEqual(['c', 'd', 'a']);
     expect(queueMove(EMPTY_QUEUE, 1)).toBe(EMPTY_QUEUE);
+  });
+});
+
+describe('queuePlayNext', () => {
+  it('inserts a new track immediately after the current track', () => {
+    const queue = { tracks: [track('a'), track('c'), track('d')], index: 1 };
+    const next = queuePlayNext(queue, track('x'));
+
+    expect(next.tracks.map((item) => item.id)).toEqual(['a', 'c', 'x', 'd']);
+    expect(next.index).toBe(1);
+    expect(queueCurrent(queueMove(next, 1))?.id).toBe('x');
+  });
+
+  it('moves an existing track after the current one without duplicating it', () => {
+    const queue = { tracks: [track('a'), track('b'), track('c'), track('d')], index: 1 };
+    const next = queuePlayNext(queue, track('c'));
+
+    expect(next.tracks.map((item) => item.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(next.tracks).toHaveLength(4);
+    expect(next.index).toBe(1);
+
+    const moved = queuePlayNext(queue, track('a'));
+    expect(moved.tracks.map((item) => item.id)).toEqual(['b', 'a', 'c', 'd']);
+    expect(queueCurrent(moved)?.id).toBe('b');
+    expect(moved.index).toBe(0);
+  });
+
+  it('keeps the last current track current and makes the inserted track next', () => {
+    const queue = { tracks: [track('a'), track('c')], index: 1 };
+    const next = queuePlayNext(queue, track('x'));
+
+    expect(next.tracks.map((item) => item.id)).toEqual(['a', 'c', 'x']);
+    expect(next.index).toBe(1);
+    expect(queueCurrent(queueMove(next, 1))?.id).toBe('x');
+  });
+
+  it('returns the same queue for the current or an unplayable track', () => {
+    const queue = createQueue(scope, 'c');
+
+    expect(queuePlayNext(queue, track('c'))).toBe(queue);
+    expect(queuePlayNext(queue, track('x', false))).toBe(queue);
+  });
+
+  it('seeds an empty queue but rejects a queue with no valid current track', () => {
+    const seeded = queuePlayNext(EMPTY_QUEUE, track('x'));
+    expect(seeded.tracks.map((item) => item.id)).toEqual(['x']);
+    expect(seeded.index).toBe(0);
+
+    const invalid = { tracks: [track('a')], index: -1 };
+    expect(queuePlayNext(invalid, track('x'))).toBe(invalid);
+  });
+
+  it('does not mutate the input queue or its track array', () => {
+    const tracks = [track('a'), track('c')];
+    const queue = { tracks, index: 0 };
+
+    const next = queuePlayNext(queue, track('x'));
+
+    expect(tracks.map((item) => item.id)).toEqual(['a', 'c']);
+    expect(next.tracks).not.toBe(tracks);
   });
 });

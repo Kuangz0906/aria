@@ -22,6 +22,7 @@ export interface FocusInfo {
 
 export interface MountWallOptions {
   onPick?: (pick: WallPick) => void;
+  onPlayNext?: (pick: Extract<WallPick, { kind: 'track' }>) => void;
 }
 
 export interface WallProbe {
@@ -122,6 +123,54 @@ function injectStyle(): HTMLStyleElement {
       text-overflow: ellipsis;
       text-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
     }
+    .wall-card-menu {
+      position: fixed;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 196px;
+      max-width: min(260px, calc(100vw - 16px));
+      padding: 8px;
+      border: 1px solid rgb(255 255 255 / 0.11);
+      border-radius: 14px;
+      background: rgb(13 17 25 / 0.94);
+      box-shadow: 0 18px 46px rgb(0 0 0 / 0.58), 0 1px 0 rgb(255 255 255 / 0.05) inset;
+      backdrop-filter: blur(20px) saturate(145%);
+      -webkit-backdrop-filter: blur(20px) saturate(145%);
+      color: #eef1f7;
+      font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      pointer-events: auto;
+    }
+    .wall-card-menu[hidden] { display: none; }
+    .wall-card-menu__title {
+      overflow: hidden;
+      padding: 5px 8px 4px;
+      color: rgb(238 241 247 / 0.62);
+      font-size: 11px;
+      line-height: 1.35;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .wall-card-menu__action {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 9px 10px;
+      border: 0;
+      border-radius: 9px;
+      appearance: none;
+      background: rgb(255 255 255 / 0.055);
+      color: #eef1f7;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+    .wall-card-menu__action:hover { background: rgb(255 255 255 / 0.11); }
+    .wall-card-menu__action:focus-visible { outline: 2px solid #a9c6f5; outline-offset: 1px; }
   `;
   document.head.appendChild(style);
   return style;
@@ -173,6 +222,21 @@ export function mountWall(
   let lastAtlasFlushAt = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  const cardMenu = document.createElement('div');
+  cardMenu.className = 'wall-card-menu';
+  cardMenu.setAttribute('role', 'menu');
+  cardMenu.setAttribute('aria-label', '歌曲操作');
+  cardMenu.hidden = true;
+  const cardMenuTitle = document.createElement('div');
+  cardMenuTitle.className = 'wall-card-menu__title';
+  const cardMenuAction = document.createElement('button');
+  cardMenuAction.type = 'button';
+  cardMenuAction.className = 'wall-card-menu__action';
+  cardMenuAction.setAttribute('role', 'menuitem');
+  cardMenuAction.textContent = '下一首播放';
+  cardMenu.append(cardMenuTitle, cardMenuAction);
+  container.appendChild(cardMenu);
+  let cardMenuPick: Extract<WallPick, { kind: 'track' }> | null = null;
 
   function countPlaceholders(): number {
     let count = 0;
@@ -414,8 +478,10 @@ export function mountWall(
       probe.coverQueue = 0;
       labels.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onWindowPointerDown);
       if (hasWall) {
         scene.remove(cards.group);
         atlas.dispose();
@@ -423,12 +489,14 @@ export function mountWall(
       }
       renderer.dispose();
       renderer.domElement.remove();
+      cardMenu.remove();
       style.remove();
       if (window.__wallProbe === probe) delete window.__wallProbe;
     },
   };
 
   function onResize(): void {
+    closeCardMenu();
     const nextWidth = container.clientWidth || window.innerWidth;
     const nextHeight = container.clientHeight || window.innerHeight;
     renderer.setSize(nextWidth, nextHeight);
@@ -439,24 +507,23 @@ export function mountWall(
   }
 
   function onKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && cardMenuPick !== null) {
+      closeCardMenu();
+      return;
+    }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     setFocusAt(focusIndex + (event.key === 'ArrowRight' ? 1 : -1));
   }
 
   function onPointerDown(event: PointerEvent): void {
-    const rect = renderer.domElement.getBoundingClientRect();
-    pointer.set(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObject(cards.mesh, false);
-    if (hits.length > 0) {
-      cards.ripple.center.copy(hits[0].point);
+    if (event.button !== 0) return;
+    closeCardMenu();
+    const pick = pickAt(event.clientX, event.clientY);
+    if (pick.kind !== 'missing') {
+      cards.ripple.center.copy(lastHitPoint);
       cards.ripple.time.value = 0;
       probe.rippleTime = 0;
-      const pick = pickInstance(layout, hits[0].instanceId);
       if (pick.kind === 'track') {
         setFocusAt(pick.index);
         options.onPick?.(pick);
@@ -464,8 +531,68 @@ export function mountWall(
     }
   }
 
+  let lastHitPoint = new THREE.Vector3();
+
+  function pickAt(clientX: number, clientY: number): WallPick {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObject(cards.mesh, false);
+    if (hits.length === 0) return { kind: 'missing' };
+    lastHitPoint = hits[0].point.clone();
+    return pickInstance(layout, hits[0].instanceId);
+  }
+
+  function closeCardMenu(): void {
+    if (cardMenuPick === null && cardMenu.hidden) return;
+    cardMenuPick = null;
+    cardMenu.hidden = true;
+  }
+
+  function onContextMenu(event: MouseEvent): void {
+    const pick = pickAt(event.clientX, event.clientY);
+    if (pick.kind !== 'track') {
+      closeCardMenu();
+      return;
+    }
+    event.preventDefault();
+    cardMenuPick = pick;
+    cardMenuTitle.textContent = `${pick.track.title} · ${pick.track.artist}`;
+    cardMenuAction.setAttribute('aria-label', `下一首播放：${pick.track.title}`);
+    cardMenu.hidden = false;
+    const menuRect = cardMenu.getBoundingClientRect();
+    const left = Math.min(
+      window.innerWidth - menuRect.width - 8,
+      Math.max(8, event.clientX + 8),
+    );
+    const top = Math.min(
+      window.innerHeight - menuRect.height - 8,
+      Math.max(8, event.clientY + 8),
+    );
+    cardMenu.style.left = `${left}px`;
+    cardMenu.style.top = `${top}px`;
+  }
+
+  function onWindowPointerDown(event: PointerEvent): void {
+    if (!(event.target instanceof Node) || !cardMenu.contains(event.target)) {
+      closeCardMenu();
+    }
+  }
+
+  function onCardMenuAction(): void {
+    if (cardMenuPick !== null) options.onPlayNext?.(cardMenuPick);
+    closeCardMenu();
+  }
+
   rebuildTracks(initialTracks, true);
+  renderer.domElement.title = '点击卡片播放，右键选择下一首播放';
+  cardMenuAction.addEventListener('click', onCardMenuAction);
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
+  renderer.domElement.addEventListener('contextmenu', onContextMenu);
+  window.addEventListener('pointerdown', onWindowPointerDown);
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);
   const frame = (): void => {

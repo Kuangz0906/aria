@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { StreamResult } from '../api/stream.ts';
 import type { WallTrack } from '../wall/layout.ts';
-import { createPlaybackController, isPlaybackState } from './controller.ts';
-import type { PlaybackState, PlayerAudioElement } from './controller.ts';
+import { createPlaybackController, isPlaybackQueueSnapshot, isPlaybackState } from './controller.ts';
+import type { PlaybackQueueSnapshot, PlaybackState, PlayerAudioElement } from './controller.ts';
 
 class FakeAudio implements PlayerAudioElement {
   src = '';
@@ -88,13 +88,15 @@ const SCOPE: WallTrack[] = [track('a'), track('b', false), track('c'), track('d'
 function setup(fetchStream: (trackId: string) => Promise<StreamResult> = async (id) => streamOk(`https://cdn.example.com/${id}.flac`)) {
   const audio = new FakeAudio();
   const states: PlaybackState[] = [];
+  const queues: PlaybackQueueSnapshot[] = [];
   const controller = createPlaybackController({
     fetchStream,
     createAudio: () => audio,
     dispatch: (state) => states.push(state),
+    dispatchQueue: (snapshot) => queues.push(snapshot),
   });
   controller.setScope(SCOPE);
-  return { audio, states, controller };
+  return { audio, states, queues, controller };
 }
 
 async function startPlaying(controller: ReturnType<typeof setup>['controller'], audio: FakeAudio, id: string) {
@@ -303,6 +305,102 @@ describe('createPlaybackController', () => {
     expect(states.length).toBe(count);
   });
 
+  it('publishes the queue snapshot when playback starts and changes index', async () => {
+    const { controller, audio, queues } = setup();
+
+    await startPlaying(controller, audio, 'c');
+
+    expect(controller.queue()).toMatchObject({
+      index: 0,
+      tracks: [{ id: 'c' }, { id: 'd' }, { id: 'a' }],
+    });
+    expect(queues.at(-1)).toEqual(controller.queue());
+    const revisions = queues.map((snapshot) => snapshot.revision);
+    expect(revisions).toEqual([...revisions].sort((a, b) => a - b));
+
+    await controller.next();
+    expect(controller.queue().index).toBe(1);
+    expect(queues.at(-1)?.index).toBe(1);
+  });
+
+  it('inserts a different track after the current one without interrupting playback', async () => {
+    const { controller, audio, queues } = setup();
+    await startPlaying(controller, audio, 'a');
+    audio.currentTime = 12.5;
+    audio.emit('timeupdate');
+    const streamSrc = audio.src;
+    const playCalls = audio.playCalls;
+    const pauseCalls = audio.pauseCalls;
+
+    expect(controller.playNext('d')).toBe(true);
+
+    expect(controller.queue().tracks.map((item) => item.id)).toEqual(['a', 'd', 'c']);
+    expect(controller.state()).toMatchObject({
+      status: 'playing',
+      trackId: 'a',
+      positionMs: 12_500,
+      queueIndex: 0,
+      queueLength: 3,
+    });
+    expect(audio.src).toBe(streamSrc);
+    expect(audio.playCalls).toBe(playCalls);
+    expect(audio.pauseCalls).toBe(pauseCalls);
+    expect(queues.at(-1)?.tracks.map((item) => item.id)).toEqual(['a', 'd', 'c']);
+
+    await controller.next();
+    audio.emit('playing');
+    expect(controller.state()).toMatchObject({ trackId: 'd', queueIndex: 1 });
+  });
+
+  it('moves an earlier queued track behind the current one and corrects the state index', async () => {
+    const { controller, audio } = setup();
+    await startPlaying(controller, audio, 'c');
+    await controller.next();
+    audio.emit('playing');
+    expect(controller.queue()).toMatchObject({ index: 1, tracks: [{ id: 'c' }, { id: 'd' }, { id: 'a' }] });
+
+    expect(controller.playNext('c')).toBe(true);
+
+    expect(controller.queue().tracks.map((item) => item.id)).toEqual(['d', 'c', 'a']);
+    expect(controller.queue().index).toBe(0);
+    expect(controller.state()).toMatchObject({ trackId: 'd', queueIndex: 0, queueLength: 3 });
+  });
+
+  it('plays an arbitrary queue item in place and ignores a click on the current item', async () => {
+    const { controller, audio } = setup(async (id) => streamOk(`https://cdn.example.com/${id}.flac`));
+    await startPlaying(controller, audio, 'a');
+    const tracks = controller.queue().tracks;
+
+    expect(await controller.playQueueItem('d')).toBe(true);
+    audio.emit('playing');
+
+    expect(controller.state()).toMatchObject({ trackId: 'd', queueIndex: 2, queueLength: 3 });
+    expect(controller.queue().tracks).toEqual(tracks);
+    const playCalls = audio.playCalls;
+    expect(await controller.playQueueItem('d')).toBe(true);
+    expect(audio.playCalls).toBe(playCalls);
+    expect(await controller.playQueueItem('unknown')).toBe(false);
+  });
+
+  it('rejects play-next and queue jumps while idle, unplayable or out of scope', async () => {
+    const { controller, audio } = setup();
+
+    expect(controller.playNext('a')).toBe(false);
+    expect(await controller.playQueueItem('a')).toBe(false);
+    await startPlaying(controller, audio, 'a');
+    expect(controller.playNext('b')).toBe(false);
+    expect(controller.playNext('unknown')).toBe(false);
+  });
+
+  it('can reorder a queued track after the current track leaves the visible scope', async () => {
+    const { controller, audio } = setup();
+    await startPlaying(controller, audio, 'a');
+    controller.setScope([track('c')]);
+
+    expect(controller.playNext('d')).toBe(true);
+    expect(controller.queue().tracks.map((item) => item.id)).toEqual(['a', 'd', 'c']);
+  });
+
   it('ignores seek before a track has a duration', async () => {
     const { controller, audio } = setup();
     await controller.play('a');
@@ -456,5 +554,21 @@ describe('isPlaybackState', () => {
     const { volume: _volume, ...missing } = valid;
     void _volume;
     expect(isPlaybackState(missing)).toBe(false);
+  });
+});
+
+describe('isPlaybackQueueSnapshot', () => {
+  const valid: PlaybackQueueSnapshot = {
+    tracks: [track('a')],
+    index: 0,
+    revision: 1,
+  };
+
+  it('accepts queue snapshots and rejects malformed data', () => {
+    expect(isPlaybackQueueSnapshot(valid)).toBe(true);
+    expect(isPlaybackQueueSnapshot({ ...valid, index: 1.5 })).toBe(false);
+    expect(isPlaybackQueueSnapshot({ ...valid, revision: -1 })).toBe(false);
+    expect(isPlaybackQueueSnapshot({ ...valid, tracks: [null] })).toBe(false);
+    expect(isPlaybackQueueSnapshot({ ...valid, tracks: [{ id: 'a' }] })).toBe(false);
   });
 });

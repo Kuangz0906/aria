@@ -4,6 +4,7 @@ import type {
   ChangeEvent as ReactChangeEvent,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
+  Ref,
 } from 'react';
 import type { WallTrack } from '../../wall/layout.ts';
 import { coverSourceUrl } from '../../wall/texture.ts';
@@ -42,9 +43,19 @@ export interface PlayBarProps {
   controller: PlaybackController | null;
   tracks: readonly WallTrack[];
   accent?: string;
+  queueOpen?: boolean;
+  onToggleQueue?: () => void;
+  queueButtonRef?: Ref<HTMLButtonElement>;
 }
 
-export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
+export function PlayBar({
+  controller,
+  tracks,
+  accent = '',
+  queueOpen = false,
+  onToggleQueue,
+  queueButtonRef,
+}: PlayBarProps) {
   const [state, setState] = useState<PlaybackState>(() => controller?.state() ?? IDLE_STATE);
   const [coverFailed, setCoverFailed] = useState(false);
   const [dragMs, setDragMs] = useState<number | null>(null);
@@ -67,7 +78,12 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
     return () => window.removeEventListener(PLAYBACK_STATE_EVENT, onChange);
   }, [controller]);
 
-  const track = state.trackId === null ? null : (tracks.find((item) => item.id === state.trackId) ?? null);
+  const track =
+    state.trackId === null
+      ? null
+      : (tracks.find((item) => item.id === state.trackId) ??
+        controller?.queue().tracks.find((item) => item.id === state.trackId) ??
+        null);
   const trackId = track?.id ?? null;
 
   useEffect(() => {
@@ -215,6 +231,26 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
           >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
               <path d="M16 6h2v12h-2V6zM6 18l9-6-9-6v12z" fill="currentColor" />
+            </svg>
+          </button>
+          <button
+            ref={queueButtonRef}
+            type="button"
+            className={`playbar__btn playbar__btn--queue${queueOpen ? ' playbar__btn--active' : ''}`}
+            aria-label={queueOpen ? '关闭播放队列' : '播放队列'}
+            aria-expanded={queueOpen}
+            aria-controls="playback-queue"
+            onClick={onToggleQueue}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+              <path
+                d="M5 7h9M5 12h7M5 17h9M16 8v8m0 0 3-3m-3 3-3-3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </button>
         </div>

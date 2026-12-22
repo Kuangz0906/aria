@@ -2,10 +2,11 @@ import type { StreamResult } from '../api/stream.ts';
 import type { WallTrack } from '../wall/layout.ts';
 import { createPlaybackController as createTransportController } from './audio.ts';
 import type { PlaybackAudioElement } from './audio.ts';
-import { EMPTY_QUEUE, createQueue, queueCurrent, queueMove } from './queue.ts';
+import { EMPTY_QUEUE, createQueue, queueCurrent, queueMove, queuePlayNext } from './queue.ts';
 import type { PlaybackQueue } from './queue.ts';
 
 export const PLAYBACK_STATE_EVENT = 'playback:state';
+export const PLAYBACK_QUEUE_EVENT = 'playback:queue';
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'failed';
 
@@ -19,6 +20,12 @@ export interface PlaybackState {
   muted: boolean;
   queueIndex: number;
   queueLength: number;
+}
+
+export interface PlaybackQueueSnapshot {
+  readonly tracks: readonly WallTrack[];
+  readonly index: number;
+  readonly revision: number;
 }
 
 export interface PlayerAudioElement {
@@ -43,6 +50,8 @@ export interface PlayerAudioElement {
 export interface PlaybackController {
   setScope(scope: readonly WallTrack[]): void;
   play(trackId: string): Promise<boolean>;
+  playQueueItem(trackId: string): Promise<boolean>;
+  playNext(trackId: string): boolean;
   next(): Promise<boolean>;
   previous(): Promise<boolean>;
   toggle(): Promise<void>;
@@ -51,6 +60,7 @@ export interface PlaybackController {
   toggleMute(): void;
   stop(): void;
   state(): PlaybackState;
+  queue(): PlaybackQueueSnapshot;
   dispose(): void;
 }
 
@@ -58,6 +68,7 @@ export interface PlaybackControllerOptions {
   fetchStream?: (trackId: string) => Promise<StreamResult>;
   createAudio?: () => PlayerAudioElement;
   dispatch?: (state: PlaybackState) => void;
+  dispatchQueue?: (snapshot: PlaybackQueueSnapshot) => void;
 }
 
 const MESSAGE_PLAY_FAILED = '播放失败';
@@ -105,6 +116,22 @@ export function isPlaybackState(value: unknown): value is PlaybackState {
   return true;
 }
 
+export function isPlaybackQueueSnapshot(value: unknown): value is PlaybackQueueSnapshot {
+  if (!isRecord(value)) return false;
+  const { tracks, index, revision } = value;
+  if (!Array.isArray(tracks)) return false;
+  if (typeof index !== 'number' || !Number.isInteger(index)) return false;
+  if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) return false;
+  return tracks.every(
+    (track) =>
+      isRecord(track) &&
+      typeof track.id === 'string' &&
+      typeof track.title === 'string' &&
+      typeof track.artist === 'string' &&
+      typeof track.playable === 'boolean',
+  );
+}
+
 function createDefaultAudio(): PlayerAudioElement {
   const audio = document.createElement('audio');
   audio.dataset.mfrAudio = '';
@@ -117,6 +144,15 @@ function createDefaultAudio(): PlayerAudioElement {
 function dispatchDefault(state: PlaybackState): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent<PlaybackState>(PLAYBACK_STATE_EVENT, { detail: { ...state } }));
+}
+
+function dispatchQueueDefault(snapshot: PlaybackQueueSnapshot): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<PlaybackQueueSnapshot>(PLAYBACK_QUEUE_EVENT, {
+      detail: { ...snapshot, tracks: [...snapshot.tracks] },
+    }),
+  );
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -137,10 +173,12 @@ function readPositionMs(element: PlayerAudioElement): number {
 export function createPlaybackController(options: PlaybackControllerOptions = {}): PlaybackController {
   const createAudio = options.createAudio ?? createDefaultAudio;
   const dispatch = options.dispatch ?? dispatchDefault;
+  const dispatchQueue = options.dispatchQueue ?? dispatchQueueDefault;
 
   let audio: PlayerAudioElement | null = null;
   let scope: readonly WallTrack[] = [];
   let queue: PlaybackQueue = EMPTY_QUEUE;
+  let queueRevision = 0;
   let current: PlaybackState = {
     status: 'idle',
     trackId: null,
@@ -157,6 +195,21 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
 
   function emit(): void {
     dispatch({ ...current });
+  }
+
+  function queueSnapshot(): PlaybackQueueSnapshot {
+    return { tracks: [...queue.tracks], index: queue.index, revision: queueRevision };
+  }
+
+  function emitQueue(): void {
+    dispatchQueue(queueSnapshot());
+  }
+
+  function replaceQueue(nextQueue: PlaybackQueue): void {
+    if (queue.tracks === nextQueue.tracks && queue.index === nextQueue.index) return;
+    queue = nextQueue;
+    queueRevision += 1;
+    emitQueue();
   }
 
   function setState(patch: Partial<PlaybackState>): void {
@@ -254,7 +307,7 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
     const track = nextQueue.tracks[index];
     if (track === undefined) return false;
     const attempt = ++loadRound;
-    queue = { tracks: nextQueue.tracks, index };
+    replaceQueue({ tracks: nextQueue.tracks, index });
     ensureAudio();
     current = {
       ...current,
@@ -287,7 +340,7 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
       const rebuilt = createQueue(scope, current.trackId);
       if (rebuilt.tracks.length === 0) return;
       if (queueCurrent(rebuilt)?.id !== current.trackId) return;
-      queue = rebuilt;
+      replaceQueue(rebuilt);
       if (current.queueIndex !== 0 || current.queueLength !== rebuilt.tracks.length) {
         setState({ queueIndex: 0, queueLength: rebuilt.tracks.length });
       }
@@ -298,6 +351,27 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
       if (nextQueue.tracks.length === 0) return false;
       if (queueCurrent(nextQueue)?.id !== trackId) return false;
       return await load(nextQueue, 0);
+    },
+    async playQueueItem(trackId) {
+      if (disposed || current.trackId === null) return false;
+      const index = queue.tracks.findIndex((track) => track.id === trackId);
+      if (index < 0) return false;
+      if (trackId === current.trackId) return true;
+      return await load(queue, index);
+    },
+    playNext(trackId) {
+      if (disposed || current.trackId === null || queue.tracks.length === 0) return false;
+      const track =
+        queue.tracks.find((item) => item.id === trackId) ??
+        scope.find((item) => item.id === trackId);
+      if (track === undefined || track.playable !== true) return false;
+      const nextQueue = queuePlayNext(queue, track);
+      if (nextQueue === queue) return track.id === current.trackId;
+      replaceQueue(nextQueue);
+      if (current.queueIndex !== queue.index || current.queueLength !== queue.tracks.length) {
+        setState({ queueIndex: queue.index, queueLength: queue.tracks.length });
+      }
+      return true;
     },
     next: async () => await move(1),
     previous: async () => await move(-1),
@@ -365,12 +439,15 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
       if (disposed) return;
       loadRound += 1;
       transport.stop();
-      queue = EMPTY_QUEUE;
+      replaceQueue(EMPTY_QUEUE);
       current = idleSnapshot();
       emit();
     },
     state() {
       return { ...current };
+    },
+    queue() {
+      return queueSnapshot();
     },
     dispose() {
       if (disposed) return;
