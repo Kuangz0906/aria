@@ -35,7 +35,7 @@ export function focusHeightOffsetAt(rowY: number, weight: number): number;
 
 ## 场景与探针（`web/src/wall/scene.ts`）
 
-- 有轨道的普通换焦点走 520ms 过渡；首次建墙、`setAngle` 重新选取最近卡片、无轨道视图与减少动态效果直接落终态。焦点元数据与 `wall:focuschange` 信息条事件在换焦点请求发生时立即更新，视觉几何随后连续运动；播放同步只在 `playback:state` 的 `trackId` 切换到新曲目时调用 `setFocus`，同一曲目的时间进度、暂停、跳转或音量快照不再抢回焦点。
+- 有轨道的普通换焦点走 520ms 过渡；首次建墙、`setAngle` 重新选取最近卡片、无轨道视图与减少动态效果直接落终态。焦点元数据与 `wall:focuschange` 信息条事件在换焦点请求发生时立即更新，视觉几何随后连续运动；播放同步在 `playback:state` 的 `trackId` 切换到新曲目时调用 `setFocus`，同一曲目显式重试产生的新 `loading` 也会重新聚焦；同一曲目的时间进度、暂停/恢复、跳转或音量快照不再抢回焦点，`failed` 快照不改变墙面焦点。
 - 手动漫游（拖拽或滚轮）开始时取消正在进行的焦点过渡并清空放大权重与轮廓，亮度中心跟随墙面当前旋转。松手和滚轮后的滑行、减速、目标卡放大描边与精确归位由同一个临界阻尼磁吸弹簧完成，不再在停稳后启动第二次 520ms 过渡；完整的弹簧、预测列、权重斜坡和探针契约以 `wall-roam.md` 为准。键盘、探针、播放切歌和 `setAngle` 会先取消磁吸并复用本文件的 520ms 单次过渡。
 - 方向键只有普通、无组合修饰且没有交给表单控件或打开的对话框时才切换焦点；输入框、可编辑区、滑块和其他可编辑控件保留自己的方向键行为。系统动态减少动态偏好的变化由 `MediaQueryList` 监听，运行中的点击过渡立即落终态，已有磁吸立即停止并落最近列。
 - `Window.__wallProbe` 增加 `transitioning`、`transitionProgress`（缓动后 0–1）、`transitionMs`（最近一次实际结束耗时）与 `focusVisible`（当前焦点权重达到 0.5 时检查四角投影均在视口内；低于 0.5 时卡片正在进出墙面，不算焦点卡）。静态时 `transitioning=false`、`transitionProgress=1`、`focusVisible` 仍按当前变换计算。
