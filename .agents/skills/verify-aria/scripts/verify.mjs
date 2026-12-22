@@ -307,6 +307,12 @@ async function loginWithFakeQr(page) {
   await page.locator('.playlist-drawer').waitFor({ state: 'visible', timeout: 10_000 });
 }
 
+async function showUnplayableCards(page) {
+  const checkbox = page.locator('input[type="checkbox"][aria-label="隐藏不可播放歌曲"]');
+  await checkbox.waitFor({ state: 'visible', timeout: 10_000 });
+  if (await checkbox.isChecked()) await checkbox.uncheck();
+}
+
 async function runPlaylist() {
   const result = {
     ok: false,
@@ -772,6 +778,7 @@ async function runClickToSound() {
       CONNECTED_TEXT,
       { timeout: STATUS_TIMEOUT_MS, polling: 50 },
     );
+    await showUnplayableCards(page);
     await page.waitForFunction(
       () => {
         const wall = globalThis.window.__wallProbe;
@@ -1573,6 +1580,7 @@ async function runPlaybar() {
       CONNECTED_TEXT,
       { timeout: STATUS_TIMEOUT_MS, polling: 50 },
     );
+    await showUnplayableCards(page);
     await page.waitForFunction(
       (expected) => {
         const wall = globalThis.window.__wallProbe;
@@ -2568,8 +2576,8 @@ async function runPlaybar() {
     result.ok =
       result.initial.title === '未播放' &&
       result.initial.artist === '' &&
-      result.initial.prevDisabled === true &&
-      result.initial.nextDisabled === true &&
+      result.initial.prevDisabled === false &&
+      result.initial.nextDisabled === false &&
       result.initial.toggleLabel === '播放' &&
       result.initial.currentText === '00:00' &&
       result.initial.durationText === '00:00' &&

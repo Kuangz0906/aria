@@ -159,16 +159,24 @@ async function run() {
     result.totalText = (await total.textContent())?.trim() ?? null;
 
     await page.waitForFunction(
-      () => (globalThis.window.__wallProbe?.trackCount ?? 0) === 3,
+      () => {
+        const wall = globalThis.window.__wallProbe;
+        return wall !== undefined && wall.trackCount === 2 && wall.reflowing === false;
+      },
       null,
       { timeout: 10_000, polling: 50 },
     );
     const libraryTracks = await page.evaluate(async () => {
       const res = await fetch('/api/library');
       const body = await res.json();
-      return body.tracks.map((track) => ({ name: track.name, artists: track.artists }));
+      return body.tracks.map((track) => ({
+        name: track.name,
+        artists: track.artists,
+        playable: track.playable,
+      }));
     });
     result.libraryTracks = libraryTracks.length;
+    const expectedWallTracks = libraryTracks.filter((track) => track.playable).length;
 
     await page.locator('button[aria-label="关闭歌单面板"]').click();
     await page.locator('.playlist-drawer').waitFor({ state: 'detached', timeout: 5000 });
@@ -256,8 +264,8 @@ async function run() {
       result.drawerAutoOpened &&
       result.totalText === '曲库共 3 首' &&
       result.libraryTracks === 3 &&
-      result.wallTrackCount === result.libraryTracks &&
-      result.wallFillCount === 117 &&
+      result.wallTrackCount === expectedWallTracks &&
+      result.wallFillCount === 120 - expectedWallTracks &&
       result.wallCardCount === 120 &&
       result.labelsVisible !== null &&
       result.labelsVisible >= 1 &&
