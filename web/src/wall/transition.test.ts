@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { FOCUS_ADVANCE, FOCUS_SCALE } from './focus.ts';
+import type { WallPose } from './layout.ts';
 import {
+  FOCUS_ALIGNMENT_RAMP_MS,
   FOCUS_TRANSITION_MS,
+  alignFocusPose,
+  dominantFocusWeight,
   focusAdvanceAt,
+  focusAlignmentAt,
+  focusAlignmentRampAt,
   focusAngleAt,
   focusHeightOffsetAt,
   focusScaleAt,
@@ -76,5 +82,42 @@ describe('focus interpolation', () => {
     expect(focusHeightOffsetAt(2, 0.5)).toBe(-1.5);
     expect(focusHeightOffsetAt(2, 1)).toBe(-2);
     expect(focusScaleAt(2)).toBe(FOCUS_SCALE);
+  });
+
+  it('aligns a weighted card toward the current view without changing its row', () => {
+    const pose: WallPose = {
+      index: 1002,
+      row: 2,
+      col: 200,
+      angle: Math.PI,
+      x: 0,
+      y: 0,
+      z: 10,
+      rotationY: -Math.PI,
+      fill: false,
+      track: null,
+    };
+
+    expect(dominantFocusWeight(new Map([[1, 0.25], [2, 0.75]]))).toBe(0.75);
+    expect(focusAlignmentAt(0.5, 1)).toBe(0);
+    expect(focusAlignmentAt(1, 1)).toBe(1);
+    expect(focusAlignmentAt(0.49, 0.51)).toBeGreaterThan(0.95);
+
+    const aligned = alignFocusPose(pose, 10, 0, 1, 1, 1);
+    expect(Math.sin(aligned.angle)).toBeCloseTo(0, 10);
+    expect(Math.cos(aligned.angle)).toBeCloseTo(1, 10);
+    expect(aligned.x).toBeCloseTo(0, 10);
+    expect(aligned.z).toBeCloseTo(-10, 10);
+    expect(Math.sin(aligned.rotationY)).toBeCloseTo(0, 10);
+    expect(Math.cos(aligned.rotationY)).toBeCloseTo(1, 10);
+    expect(aligned.y).toBe(0);
+    expect(alignFocusPose(pose, 10, 0, 1, 1, 0)).toBe(pose);
+  });
+
+  it('ramps focus alignment immediately when a transition starts', () => {
+    expect(focusAlignmentRampAt(-10)).toBe(0);
+    expect(focusAlignmentRampAt(0)).toBe(0);
+    expect(focusAlignmentRampAt(FOCUS_ALIGNMENT_RAMP_MS / 2)).toBeCloseTo(0.875, 10);
+    expect(focusAlignmentRampAt(FOCUS_ALIGNMENT_RAMP_MS)).toBe(1);
   });
 });

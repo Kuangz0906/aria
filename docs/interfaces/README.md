@@ -6,4 +6,4 @@
 - [S33 真实曲库上墙、补位与空状态](wall-live-data.md)：`/api/library` 到 3D 墙面的数据映射、补位计算、空状态与探针句柄。
 - [S40 取流与点播](stream-play.md)：`POST /api/tracks/:id/stream` 的应答与错误、地址缓存、前端取流与播放控制器。
 - [S41 播放条与队列](playbar-queue.md)：队列模型、播放控制器状态、底部播放条 DOM/交互与焦点联动。
-- [S43 切歌动画](focus-transition.md)：焦点权重与角度的 520ms 纯函数过渡、卡片/标签/轮廓共用时间轴、打断续接与 600ms 验收。
+- [S43 切歌动画](focus-transition.md)：焦点权重、角度与环面对齐的 520ms 纯函数过渡、卡片/标签/轮廓共用时间轴、跨墙可见性、打断续接与 600ms 验收。

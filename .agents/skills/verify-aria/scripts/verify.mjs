@@ -2048,6 +2048,7 @@ async function runFocusAnimation() {
     sampledFrames: 0,
     fps: null,
     sheetFrames: 0,
+    jump: null,
     interruption: null,
     reducedMotion: null,
     consoleErrors: [],
@@ -2084,6 +2085,46 @@ async function runFocusAnimation() {
         focusVisible: wall?.focusVisible ?? false,
       };
     });
+
+    result.jump = await page.evaluate(async () => {
+      const wall = globalThis.window.__wallProbe;
+      if (wall === undefined) throw new Error('wall probe missing');
+      const from = wall.focusIndex;
+      const fromAngle = wall.focusAngle;
+      const target = 2 + Math.floor(wall.trackCount / 2);
+      wall.setFocus(target);
+      let frames = 0;
+      let visibilityFailures = 0;
+      const startedAt = performance.now();
+      await new Promise((resolve) => {
+        const tick = (now) => {
+          if (wall.transitioning) {
+            frames += 1;
+            if (!wall.focusVisible) visibilityFailures += 1;
+          }
+          if (!wall.transitioning || now - startedAt > 1500) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      const rawJump = Math.abs(wall.focusAngle - fromAngle) % (Math.PI * 2);
+      return {
+        from,
+        target,
+        angularJumpDegrees: Math.round(
+          (Math.min(rawJump, Math.PI * 2 - rawJump) * 180) / Math.PI,
+        ),
+        frames,
+        visibilityFailures,
+        durationMs: wall.transitionMs,
+        transitioning: wall.transitioning,
+        focusVisible: wall.focusVisible,
+      };
+    });
+    await page.waitForTimeout(1200);
 
     const sequential = await page.evaluate(async () => {
       const wall = globalThis.window.__wallProbe;
@@ -2241,8 +2282,9 @@ async function runFocusAnimation() {
         requestAnimationFrame(tick);
       });
       const from = wall.focusIndex;
+      const span = Math.floor(wall.trackCount / 2);
       for (let index = 0; index < 5; index += 1) {
-        wall.setFocus(Math.min(wall.focusIndex + 1, wall.trackCount - 1));
+        wall.setFocus((wall.focusIndex + span) % wall.trackCount);
         if (index < 4) await new Promise((resolve) => setTimeout(resolve, 120));
       }
       injecting = false;
@@ -2305,6 +2347,13 @@ async function runFocusAnimation() {
       result.fps !== null &&
       result.fps >= FOCUS_ANIMATION_FPS_LIMIT &&
       result.sheetFrames === 6 &&
+      result.jump?.target !== result.jump?.from &&
+      result.jump?.angularJumpDegrees === 180 &&
+      result.jump?.frames > 0 &&
+      result.jump?.visibilityFailures === 0 &&
+      result.jump?.durationMs <= FOCUS_ANIMATION_LIMIT_MS &&
+      result.jump?.transitioning === false &&
+      result.jump?.focusVisible === true &&
       result.interruption?.switches === 5 &&
       result.interruption?.progressRestarts >= 3 &&
       result.interruption?.visibilityFailures === 0 &&

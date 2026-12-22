@@ -4,6 +4,7 @@ import type { WallLayout, WallPose, WallTrack } from './layout.ts';
 import { viewAngleFromRotation, wrapAngle } from './load-queue.ts';
 import { COVER_DEPTH } from './cards.ts';
 import {
+  alignFocusPose,
   focusAdvanceAt,
   focusHeightOffsetAt,
   focusScaleAt,
@@ -29,6 +30,7 @@ export interface WallLabelFrame {
   focusIndex: number;
   focusWeights?: FocusWeights;
   focusAngle?: number;
+  focusAlignment?: number;
 }
 
 export interface WallLabels {
@@ -185,7 +187,15 @@ export function createWallLabels(container: HTMLElement): WallLabels {
 
   function update(frame: WallLabelFrame): number {
     if (disposed) return 0;
-    const { layout, camera, rotationY, focusIndex, focusWeights, focusAngle: requestedFocusAngle } = frame;
+    const {
+      layout,
+      camera,
+      rotationY,
+      focusIndex,
+      focusWeights,
+      focusAngle: requestedFocusAngle,
+      focusAlignment = 0,
+    } = frame;
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     if (width <= 0 || height <= 0) return 0;
@@ -203,11 +213,14 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         : Math.max(0, focusWeights.get(index) ?? 0);
     let anchorIndex: number | null = null;
     let anchorWeight = 0;
+    let dominantWeight = 0;
     if (focusWeights === undefined) {
       anchorIndex = focusIndex;
       anchorWeight = 1;
+      dominantWeight = 1;
     } else {
       for (const [index, weight] of focusWeights) {
+        if (weight > dominantWeight) dominantWeight = weight;
         if (weight > anchorWeight) {
           anchorIndex = index;
           anchorWeight = weight;
@@ -218,7 +231,20 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         anchorWeight = weightFor(focusIndex);
       }
     }
-    const focusPose = layout.poses[anchorIndex];
+    const alignedPoseFor = (pose: WallPose, weight: number): WallPose =>
+      alignFocusPose(
+        pose,
+        layout.radius,
+        rotationY,
+        weight,
+        dominantWeight,
+        focusAlignment,
+      );
+    const focusSource = anchorIndex === null ? undefined : layout.poses[anchorIndex];
+    const focusPose =
+      focusSource === undefined
+        ? undefined
+        : alignedPoseFor(focusSource, anchorWeight);
     const focusAngle = requestedFocusAngle ?? focusPose?.angle ?? 0;
     const fadeDistance = layout.angularStep * 6;
     const candidates: Candidate[] = [];
@@ -266,17 +292,18 @@ export function createWallLabels(container: HTMLElement): WallLabels {
 
     for (const pose of layout.poses) {
       if (pose.fill || pose.track === null) continue;
-      const viewDistance = Math.abs(wrapAngle(pose.angle - viewAngle));
-      if (viewDistance > Math.PI / 2 + 0.05) continue;
       const weight = weightFor(pose.index);
+      const alignedPose = alignedPoseFor(pose, weight);
+      const viewDistance = Math.abs(wrapAngle(alignedPose.angle - viewAngle));
+      if (viewDistance > Math.PI / 2 + 0.05) continue;
       const focused = weight > 0.0001;
       const poseScale = focusScaleAt(weight);
       const poseDistance = focusAdvanceAt(weight);
       const frontDist = poseDistance + COVER_DEPTH * poseScale;
-      const poseSin = Math.sin(pose.angle);
-      const poseCos = Math.cos(pose.angle);
-      const localX = pose.x - poseSin * frontDist;
-      const localZ = pose.z + poseCos * frontDist;
+      const poseSin = Math.sin(alignedPose.angle);
+      const poseCos = Math.cos(alignedPose.angle);
+      const localX = alignedPose.x - poseSin * frontDist;
+      const localZ = alignedPose.z + poseCos * frontDist;
       const centerZ = -sinRotation * localX + cosRotation * localZ;
       if (centerZ > camera.position.z + BEHIND_MARGIN) continue;
       center.set(
@@ -299,7 +326,7 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         continue;
       }
 
-      const corners = quadFor(pose, weight);
+      const corners = quadFor(alignedPose, weight);
       if (corners === null) continue;
       if (pose.index !== anchorIndex && focusQuad !== null && quadsOverlap(corners, focusQuad)) continue;
 
