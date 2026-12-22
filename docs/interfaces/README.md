@@ -6,3 +6,4 @@
 - [S33 真实曲库上墙、补位与空状态](wall-live-data.md)：`/api/library` 到 3D 墙面的数据映射、补位计算、空状态与探针句柄。
 - [S40 取流与点播](stream-play.md)：`POST /api/tracks/:id/stream` 的应答与错误、地址缓存、前端取流与播放控制器。
 - [S41 播放条与队列](playbar-queue.md)：队列模型、播放控制器状态、底部播放条 DOM/交互与焦点联动。
+- [S51 封面磁盘缓存](cover-cache.md)：封面缓存地址、磁盘 LRU、500 MiB 上限、本地代理响应与离线恢复验证。

@@ -175,8 +175,10 @@
 
 ### `GET /api/cover?url=<绝对 URL>&size=s|l`
 
-- 200：上游图片二进制，`Content-Type` 透传，`Cache-Control: no-store`（不做磁盘缓存）。
+- 200：图片二进制，`Content-Type` 透传，`Cache-Control: no-store`。首次请求取上游并写入 `data/cache/covers`，之后直接命中本地磁盘；详见 [S51 封面磁盘缓存](cover-cache.md)。
+- `X-Aria-Cover-Cache`：`hit`、`miss` 或 `bypass`，分别表示磁盘命中、取上游后已写入、未写入。
 - `size` 可省略，默认按小图处理；只接受 `s` 或 `l`。
 - 8 秒超时。
 - 400：`{ "error": { "kind": "invalidUrl", "message": string } }`，包括缺 `url`、非法 `size`、相对地址、非 `http(s)`、回环/私网/链路本地主机（`localhost`、`*.localhost`、`0.0.0.0`、`::`、`::1`、`0.0.0.0/8`、`10/8`、`127/8`、`172.16/12`、`192.168/16`、`169.254/16`）。
+- 默认磁盘上限 500 MiB，可用 `MFR_COVER_CACHE_MAX_BYTES` 调整，`0` 关闭。
 - 502：`{ "error": { "kind": "upstreamFailed", "message": string } }`（上游非 2xx 或网络失败）
