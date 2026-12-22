@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { Quality } from '../../../shared/src/domain.ts';
 import type { StreamResult } from '../api/stream.ts';
 import type { WallTrack } from '../wall/layout.ts';
 import { createPlaybackController, isPlaybackState } from './controller.ts';
-import type { PlaybackState, PlayerAudioElement } from './controller.ts';
+import type {
+  PlaybackControllerOptions,
+  PlaybackState,
+  PlayerAudioElement,
+} from './controller.ts';
 
 class FakeAudio implements PlayerAudioElement {
   src = '';
@@ -85,13 +90,18 @@ function streamOk(url = 'https://cdn.example.com/a.flac'): StreamResult {
 
 const SCOPE: WallTrack[] = [track('a'), track('b', false), track('c'), track('d')];
 
-function setup(fetchStream: (trackId: string) => Promise<StreamResult> = async (id) => streamOk(`https://cdn.example.com/${id}.flac`)) {
+function setup(
+  fetchStream: (trackId: string, quality?: Quality) => Promise<StreamResult> = async (id) =>
+    streamOk(`https://cdn.example.com/${id}.flac`),
+  options: Pick<PlaybackControllerOptions, 'now' | 'random'> = {},
+) {
   const audio = new FakeAudio();
   const states: PlaybackState[] = [];
   const controller = createPlaybackController({
     fetchStream,
     createAudio: () => audio,
     dispatch: (state) => states.push(state),
+    ...options,
   });
   controller.setScope(SCOPE);
   return { audio, states, controller };
@@ -102,6 +112,10 @@ async function startPlaying(controller: ReturnType<typeof setup>['controller'], 
   audio.duration = 120;
   audio.emit('durationchange');
   audio.emit('playing');
+}
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 describe('createPlaybackController', () => {
@@ -397,6 +411,160 @@ describe('createPlaybackController', () => {
     await controller.next();
     audio.emit('playing');
     expect(controller.state()).toMatchObject({ trackId: 'c', queueIndex: 1, queueLength: 3 });
+  });
+
+  it('cycles playback modes and distinguishes natural end from manual next in single-loop mode', async () => {
+    let randomCalls = 0;
+    const fetchStream = async (id: string) => {
+      randomCalls += 1;
+      return streamOk(`https://cdn.example.com/${id}.flac`);
+    };
+    const { controller, audio } = setup(fetchStream, { random: () => 0 });
+    await startPlaying(controller, audio, 'a');
+
+    expect(controller.mode()).toBe('list');
+    expect(controller.cycleMode()).toBe('one');
+    audio.emit('ended');
+    await flush();
+    audio.emit('playing');
+    expect(controller.state()).toMatchObject({ status: 'playing', trackId: 'a', queueIndex: 0 });
+
+    expect(await controller.next()).toBe(true);
+    audio.emit('playing');
+    expect(controller.state()).toMatchObject({ status: 'playing', trackId: 'c', queueIndex: 1 });
+
+    expect(controller.cycleMode()).toBe('shuffle');
+    audio.emit('ended');
+    await flush();
+    audio.emit('playing');
+    expect(controller.state().trackId).not.toBe('c');
+    expect(randomCalls).toBeGreaterThan(1);
+  });
+
+  it('prefetches the next address in the final five seconds and reuses it on ended', async () => {
+    const fetchCalls: { id: string; quality: string | undefined }[] = [];
+    const now = () => 1_000_000;
+    const { controller, audio } = setup(
+      async (id) => {
+        fetchCalls.push({ id, quality: undefined });
+        return {
+          ok: true,
+          stream: { url: `https://cdn.example.com/${id}.flac`, expiresAt: now() + 600_000, quality: 'high' },
+        };
+      },
+      { now },
+    );
+    await startPlaying(controller, audio, 'a');
+
+    audio.currentTime = 114.9;
+    audio.emit('timeupdate');
+    await flush();
+    expect(fetchCalls.map((call) => call.id)).toEqual(['a']);
+
+    audio.currentTime = 115.1;
+    audio.emit('timeupdate');
+    await flush();
+    expect(fetchCalls.map((call) => call.id)).toEqual(['a', 'c']);
+
+    audio.currentTime = 120;
+    audio.emit('ended');
+    await flush();
+    audio.emit('playing');
+    expect(controller.state()).toMatchObject({ status: 'playing', trackId: 'c' });
+    expect(audio.src).toBe('https://cdn.example.com/c.flac');
+    expect(fetchCalls.map((call) => call.id)).toEqual(['a', 'c']);
+  });
+
+  it('refreshes an expiring address before it lapses without pausing or resetting position', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const fetchTimes: number[] = [];
+      const { controller, audio } = setup(async (id) => {
+        fetchTimes.push(Date.now());
+        const attempt = fetchTimes.length;
+        return {
+          ok: true,
+          stream: {
+            url: `https://cdn.example.com/${id}.flac?n=${attempt}`,
+            expiresAt: Date.now() + 1_200,
+            quality: 'high',
+          },
+        };
+      });
+      await startPlaying(controller, audio, 'a');
+      controller.seek(30_000);
+
+      await vi.advanceTimersByTimeAsync(959);
+      expect(fetchTimes).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchTimes).toHaveLength(2);
+      expect(audio.src).toContain('?n=2');
+      expect(audio.currentTime).toBe(30_000 / 1000);
+      expect(audio.paused).toBe(false);
+      expect(controller.state()).toMatchObject({
+        status: 'playing',
+        trackId: 'a',
+        positionMs: 30_000,
+      });
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('requests a manual quality, reports one downgrade, and preserves the playback position', async () => {
+    const qualities: string[] = [];
+    const { controller, audio, states } = setup(async (id, quality) => {
+      qualities.push(quality ?? 'missing');
+      return streamOk(`https://cdn.example.com/${id}.flac?quality=${quality ?? 'missing'}`);
+    });
+    await startPlaying(controller, audio, 'a');
+    audio.currentTime = 42;
+    audio.emit('timeupdate');
+
+    controller.setQuality('lossless');
+    await flush();
+    audio.emit('playing');
+
+    expect(qualities).toEqual(['auto', 'lossless']);
+    expect(audio.src).toBe('https://cdn.example.com/a.flac?quality=lossless');
+    expect(audio.currentTime).toBe(42);
+    expect(controller.quality()).toBe('lossless');
+    expect(states.at(-1)?.message).toBe('当前音质不可用，已自动降级为高品');
+
+    await controller.next();
+    audio.emit('playing');
+    expect(controller.state().message).toBeNull();
+    expect(states.some((state) => state.status === 'failed')).toBe(false);
+  });
+
+  it('refetches once after a media error and resumes at the saved position', async () => {
+    let calls = 0;
+    const now = () => 2_000_000;
+    const { controller, audio } = setup(async (id) => {
+      calls += 1;
+      return {
+        ok: true,
+        stream: {
+          url: `https://cdn.example.com/${id}.flac?n=${calls}`,
+          expiresAt: now() + 600_000,
+          quality: 'high',
+        },
+      };
+    }, { now });
+    await startPlaying(controller, audio, 'a');
+    controller.seek(37_500);
+
+    audio.emit('error');
+    await flush();
+
+    expect(calls).toBe(2);
+    expect(audio.src).toBe('https://cdn.example.com/a.flac?n=2');
+    expect(audio.currentTime).toBe(37.5);
+    expect(audio.paused).toBe(false);
+    expect(controller.state().status).toBe('playing');
   });
 
   it('disposes the audio element, removes listeners and ignores later calls', async () => {

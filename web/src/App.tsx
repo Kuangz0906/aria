@@ -49,6 +49,7 @@ export function App() {
   const loadWall = useLibraryStore((state) => state.loadWall);
   const probeRef = useRef<WallProbe | null>(null);
   const appliedTracksRef = useRef<readonly WallTrack[] | null>(null);
+  const lastPlaybackNoticeRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearNotice = useCallback(() => {
@@ -94,11 +95,16 @@ export function App() {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
       if (!isPlaybackState(detail)) return;
+      if (detail.message !== null) {
+        if (lastPlaybackNoticeRef.current !== detail.message) showNotice(detail.message);
+        lastPlaybackNoticeRef.current = detail.message;
+      } else {
+        lastPlaybackNoticeRef.current = null;
+        clearNotice();
+      }
       if (detail.status === 'failed') {
-        if (detail.message !== null) showNotice(detail.message);
         return;
       }
-      clearNotice();
       setPlayingTrackId(detail.trackId);
       if (detail.trackId === null) return;
       const probe = probeRef.current;

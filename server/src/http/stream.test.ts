@@ -85,7 +85,12 @@ interface StreamCall {
 }
 
 function createStubAdapter(
-  options: { fail?: ProviderError; unexpected?: Error; now?: () => number } = {},
+  options: {
+    fail?: ProviderError;
+    unexpected?: Error;
+    now?: () => number;
+    supportedQualities?: readonly ResolvedQuality[];
+  } = {},
 ): { adapter: ProviderAdapter; calls: StreamCall[] } {
   const calls: StreamCall[] = [];
   const now = options.now ?? Date.now;
@@ -101,7 +106,19 @@ function createStubAdapter(
       calls.push({ credential, trackId, quality });
       if (options.unexpected !== undefined) throw options.unexpected;
       if (options.fail !== undefined) throw options.fail;
-      const resolved: ResolvedQuality = quality === 'auto' ? 'high' : quality;
+      if (
+        quality !== 'auto' &&
+        options.supportedQualities !== undefined &&
+        !options.supportedQualities.includes(quality)
+      ) {
+        throw new ProviderError({ kind: 'unplayable', trackId, message: '该音质不可用' });
+      }
+      const resolved: ResolvedQuality =
+        quality === 'auto'
+          ? (['standard', 'high', 'lossless', 'hires'] as const)
+              .filter((candidate) => options.supportedQualities?.includes(candidate) ?? candidate === 'high')
+              .at(-1) ?? 'standard'
+          : quality;
       return {
         url: `https://cdn.example.com/${encodeURIComponent(trackId)}?quality=${resolved}&n=${calls.length}`,
         expiresAt: now() + 300_000,
@@ -416,5 +433,29 @@ describe('POST /api/tracks/:id/stream', () => {
     const expired = await postRaw(second.route, '/api/tracks/qq:tr-1/stream');
     expect(expired.status).toBe(200);
     expect(second.calls).toHaveLength(2);
+  });
+
+  it('falls back to the highest available lower quality and caches that fallback', async () => {
+    const adapter = createStubAdapter({ supportedQualities: ['standard', 'high'] });
+    const { route } = createRoute({ adapter: adapter.adapter });
+
+    const first = await postRaw(
+      route,
+      '/api/tracks/qq:tr-1/stream',
+      JSON.stringify({ quality: 'lossless' }),
+    );
+
+    expect(first.status).toBe(200);
+    expect(await readJson(first)).toMatchObject({ quality: 'high' });
+    expect(adapter.calls.map((call) => call.quality)).toEqual(['lossless', 'high']);
+
+    const second = await postRaw(
+      route,
+      '/api/tracks/qq:tr-1/stream',
+      JSON.stringify({ quality: 'lossless' }),
+    );
+    expect(second.status).toBe(200);
+    expect(await readJson(second)).toMatchObject({ quality: 'high' });
+    expect(adapter.calls).toHaveLength(2);
   });
 });

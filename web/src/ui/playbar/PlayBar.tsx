@@ -5,10 +5,17 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from 'react';
+import type { Quality } from '../../../../shared/src/domain.ts';
 import type { WallTrack } from '../../wall/layout.ts';
 import { coverSourceUrl } from '../../wall/texture.ts';
-import { PLAYBACK_STATE_EVENT, isPlaybackState } from '../../playback/controller.ts';
+import {
+  PLAYBACK_STATE_EVENT,
+  QUALITY_LABELS,
+  isPlaybackState,
+} from '../../playback/controller.ts';
 import type { PlaybackController, PlaybackState } from '../../playback/controller.ts';
+import { PLAYBACK_MODE_LABELS } from '../../playback/mode.ts';
+import type { PlaybackMode } from '../../playback/mode.ts';
 import './playbar.css';
 
 const SEEK_STEP_MS = 5000;
@@ -25,6 +32,8 @@ const IDLE_STATE: PlaybackState = {
   queueLength: 0,
 };
 
+const QUALITIES: readonly Quality[] = ['auto', 'standard', 'high', 'lossless', 'hires'];
+
 function formatTime(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(totalSeconds / 60);
@@ -36,6 +45,45 @@ function ratioAt(element: HTMLElement, clientX: number): number {
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0) return 0;
   return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+}
+
+function ModeIcon({ mode }: { mode: PlaybackMode }) {
+  if (mode === 'shuffle') {
+    return (
+      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+        <path
+          d="M4 7h3.2c4.3 0 5.3 10 9.6 10H20m0 0-3-3m3 3-3 3M4 17h3.2c1.8 0 3-1.8 4.1-3.6M16.8 7H20m0 0-3-3m3 3-3 3"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.7"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+      <path
+        d="M17 2.8 20.2 6 17 9.2M20 6H7a3 3 0 0 0-3 3v1m0 5v1a3 3 0 0 0 3 3h13m0 0 3.2-3.2M20 19l3.2-3.2"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.7"
+      />
+      {mode === 'one' ? (
+        <path
+          d="M11.2 9.2 12.6 8v7"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.7"
+        />
+      ) : null}
+    </svg>
+  );
 }
 
 export interface PlayBarProps {
@@ -50,6 +98,8 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
   const [dragMs, setDragMs] = useState<number | null>(null);
   const [hoverMs, setHoverMs] = useState<number | null>(null);
   const [hovering, setHovering] = useState(false);
+  const [mode, setMode] = useState<PlaybackMode>(() => controller?.mode() ?? 'list');
+  const [quality, setQuality] = useState<Quality>(() => controller?.quality() ?? 'auto');
   const draggingRef = useRef(false);
 
   useEffect(() => {
@@ -58,6 +108,8 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
       return undefined;
     }
     setState(controller.state());
+    setMode(controller.mode());
+    setQuality(controller.quality());
     const onChange = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
@@ -157,6 +209,17 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
     controller?.setVolume(Number(event.target.value) / 100);
   };
 
+  const onQualityChange = (event: ReactChangeEvent<HTMLSelectElement>): void => {
+    const next = event.target.value as Quality;
+    setQuality(next);
+    controller?.setQuality(next);
+  };
+
+  const onCycleMode = (): void => {
+    if (controller === null) return;
+    setMode(controller.cycleMode());
+  };
+
   return (
     <footer
       className={`playbar${track === null ? ' playbar--idle' : ''}`}
@@ -217,6 +280,16 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
               <path d="M16 6h2v12h-2V6zM6 18l9-6-9-6v12z" fill="currentColor" />
             </svg>
           </button>
+          <button
+            type="button"
+            className="playbar__btn playbar__mode"
+            aria-label={`播放模式：${PLAYBACK_MODE_LABELS[mode]}`}
+            title={`播放模式：${PLAYBACK_MODE_LABELS[mode]}`}
+            data-mode={mode}
+            onClick={onCycleMode}
+          >
+            <ModeIcon mode={mode} />
+          </button>
         </div>
 
         <div className="playbar__timeline">
@@ -254,6 +327,18 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
       </div>
 
       <div className="playbar__side">
+        <select
+          className="playbar__quality"
+          aria-label="音质"
+          value={quality}
+          onChange={onQualityChange}
+        >
+          {QUALITIES.map((item) => (
+            <option key={item} value={item}>
+              {QUALITY_LABELS[item]}
+            </option>
+          ))}
+        </select>
         <button
           type="button"
           className="playbar__btn"

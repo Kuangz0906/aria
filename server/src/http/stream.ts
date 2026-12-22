@@ -24,6 +24,14 @@ interface ProviderErrorBody {
   error: { kind: ProviderFailure['kind']; message: string };
 }
 
+const QUALITY_FALLBACKS: Record<Quality, readonly Quality[]> = {
+  auto: ['auto'],
+  hires: ['hires', 'lossless', 'high', 'standard'],
+  lossless: ['lossless', 'high', 'standard'],
+  high: ['high', 'standard'],
+  standard: ['standard'],
+};
+
 function mapProviderError(failure: ProviderFailure): { status: ProviderErrorStatus; body: ProviderErrorBody } {
   switch (failure.kind) {
     case 'notLoggedIn':
@@ -127,17 +135,29 @@ export function createStreamRoute(deps: StreamRouteDeps): Hono {
       return c.json(cached, 200);
     }
 
-    try {
-      const stream = await adapter.getStreamUrl(credential, track.id, quality);
-      cache.set(track.id, quality, stream);
-      return c.json(stream, 200);
-    } catch (error) {
-      if (isProviderError(error)) {
-        const mapped = mapProviderError(error.failure);
-        return c.json(mapped.body, mapped.status);
+    const candidates = QUALITY_FALLBACKS[quality];
+    let error: unknown;
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (candidate === undefined) continue;
+      try {
+        const stream = await adapter.getStreamUrl(credential, track.id, candidate);
+        cache.set(track.id, quality, stream);
+        return c.json(stream, 200);
+      } catch (caught) {
+        error = caught;
+        const canFallBack =
+          index < candidates.length - 1 &&
+          isProviderError(caught) &&
+          caught.failure.kind === 'unplayable';
+        if (!canFallBack) break;
       }
-      return c.json({ error: { kind: 'network', message: '取流失败，请稍后重试' } }, 502);
     }
+    if (isProviderError(error)) {
+      const mapped = mapProviderError(error.failure);
+      return c.json(mapped.body, mapped.status);
+    }
+    return c.json({ error: { kind: 'network', message: '取流失败，请稍后重试' } }, 502);
   });
 
   return app;

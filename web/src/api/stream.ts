@@ -1,4 +1,4 @@
-import type { ResolvedQuality } from '../../../shared/src/domain.ts';
+import type { Quality, ResolvedQuality } from '../../../shared/src/domain.ts';
 
 export interface StreamInfo {
   url: string;
@@ -56,14 +56,18 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
-export async function requestStream(trackId: string, signal?: AbortSignal): Promise<StreamResult> {
+export async function requestStream(
+  trackId: string,
+  quality: Quality = 'auto',
+  signal?: AbortSignal,
+): Promise<StreamResult> {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
   try {
     const res = await fetch(`/api/tracks/${encodeURIComponent(trackId)}/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: quality === 'auto' ? '{}' : JSON.stringify({ quality }),
       signal: requestSignal,
     });
     const body = await readJson(res);

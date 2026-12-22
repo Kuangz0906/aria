@@ -33,6 +33,19 @@ describe('requestStream', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it('sends an explicit quality when one is requested', async () => {
+    const fetchStub = vi.fn(async () =>
+      jsonResponse({ url: 'https://cdn.example.com/a.flac', expiresAt: 1234, quality: 'lossless' }),
+    );
+    vi.stubGlobal('fetch', fetchStub);
+
+    await requestStream('qq:tr-1', 'lossless');
+
+    const calls = fetchStub.mock.calls as unknown[][];
+    const init = calls[0]?.[1] as RequestInit;
+    expect(init.body).toBe('{"quality":"lossless"}');
+  });
+
   it('maps structured unplayable and unauthorized errors', async () => {
     vi.stubGlobal('fetch', async () =>
       jsonResponse({ error: { kind: 'unplayable', message: '该歌曲不可播放' } }, 422),
@@ -92,7 +105,7 @@ describe('requestStream', () => {
           });
         }),
     );
-    const pending = requestStream('qq:tr-1', controller.signal);
+    const pending = requestStream('qq:tr-1', 'auto', controller.signal);
     controller.abort();
     expect(await pending).toEqual({ ok: false, reason: 'network', message: null });
   });
