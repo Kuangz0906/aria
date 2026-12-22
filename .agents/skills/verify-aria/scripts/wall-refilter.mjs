@@ -73,6 +73,24 @@ const ACCOUNTS = [
   },
 ];
 
+function trackCover(index) {
+  const hue = (index * 47) % 360;
+  const secondary = (hue + 36) % 360;
+  const label = String(index).padStart(4, '0');
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">` +
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">` +
+    `<stop stop-color="hsl(${hue} 72% 58%)"/>` +
+    `<stop offset="1" stop-color="hsl(${secondary} 64% 24%)"/>` +
+    `</linearGradient></defs><rect width="128" height="128" fill="url(#g)"/>` +
+    `<circle cx="${24 + (index % 5) * 20}" cy="${30 + (index % 3) * 16}" r="24" ` +
+    `fill="rgb(255 255 255 / 0.16)"/>` +
+    `<path d="M0 96L128 48V128H0Z" fill="rgb(0 0 0 / 0.2)"/>` +
+    `<text x="12" y="112" font-family="Arial, sans-serif" font-size="18" ` +
+    `font-weight="700" fill="white">${label}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 function buildTracks() {
   return Array.from({ length: TRACK_COUNT }, (_, index) => {
     const provider = index % 2 === 0 ? 'qq' : 'netease';
@@ -91,7 +109,7 @@ function buildTracks() {
       name: `曲目 ${String(TRACK_COUNT - index).padStart(4, '0')}`,
       artists: [provider === 'qq' ? '甲' : '乙'],
       album: '筛选测试',
-      coverUrl: COVER_URL,
+      coverUrl: trackCover(index),
       durationMs: 180_000,
       playable: index % 31 !== 0,
       playlistIds,
@@ -201,6 +219,9 @@ async function triggerAndWait(page, action, expected, expectedQueueLength) {
       const activeFrameTimes = [];
       let sawReflow = false;
       let heroLoadedDuringReflow = false;
+      let reflowCoverState = null;
+      let lastReflowCoverState = null;
+      let coverBulkStayedPaused = true;
       const deadline = startedAt + 5000;
       while (performance.now() < deadline) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -210,6 +231,30 @@ async function triggerAndWait(page, action, expected, expectedQueueLength) {
         if (wall.reflowing) {
           sawReflow = true;
           if (wall.heroCoverIndex !== null) heroLoadedDuringReflow = true;
+          const coverState = {
+            cardCount: wall.cardCount,
+            coverLoaded: wall.coverLoaded,
+            placeholderCount: wall.placeholderCount,
+            coversRestoredOnReflow: wall.coversRestoredOnReflow,
+            focusCoverAvailable: wall.focusCoverAvailable,
+          };
+          if (reflowCoverState === null) {
+            reflowCoverState = coverState;
+          } else if (lastReflowCoverState !== null) {
+            if (
+              coverState.cardCount !== reflowCoverState.cardCount ||
+              coverState.coversRestoredOnReflow !== reflowCoverState.coversRestoredOnReflow ||
+              coverState.coverLoaded < lastReflowCoverState.coverLoaded ||
+              coverState.coverLoaded > reflowCoverState.coverLoaded + 1 ||
+              coverState.placeholderCount !==
+                coverState.cardCount - coverState.coverLoaded ||
+              (lastReflowCoverState.focusCoverAvailable === true &&
+                coverState.focusCoverAvailable === false)
+            ) {
+              coverBulkStayedPaused = false;
+            }
+          }
+          lastReflowCoverState = coverState;
           activeFrameTimes.push(now);
         }
         const trackIds = wall.trackIds;
@@ -237,6 +282,9 @@ async function triggerAndWait(page, action, expected, expectedQueueLength) {
             wallMs: now - startedAt,
             sawReflow,
             heroLoadedDuringReflow,
+            reflowCoverState,
+            lastReflowCoverState,
+            coverBulkStayedPaused,
             activeFrameTimes,
             probe: {
               buildMs: wall.buildMs,
@@ -250,6 +298,9 @@ async function triggerAndWait(page, action, expected, expectedQueueLength) {
               lastReflowMs: wall.lastReflowMs,
               reflowDurationMs: wall.reflowDurationMs,
               reflowFrames: wall.reflowFrames,
+              coversRestoredOnReflow: wall.coversRestoredOnReflow,
+              coverLoaded: wall.coverLoaded,
+              placeholderCount: wall.placeholderCount,
               focusIndex: wall.focusIndex,
               focusOutlined: wall.focusOutlined,
             },
@@ -381,6 +432,12 @@ async function main() {
     );
     await page.locator('select[aria-label="筛选曲库"]').waitFor({ state: 'visible', timeout: 10_000 });
 
+    await page.waitForFunction(
+      () => (globalThis.window.__wallProbe?.coverLoaded ?? 0) >= 190,
+      null,
+      { timeout: 15_000, polling: 25 },
+    );
+
     const initialExpected = expectedTracks(tracks, { kind: 'all' }, 'playlist', true);
     const initialQueue = initialExpected.filter((track) => track.playable).length;
     await page.waitForFunction(
@@ -488,6 +545,25 @@ async function main() {
       const probeFps =
         (observed.probe.reflowFrames * 1000) / probeAnimationMs;
       const heroPaused = !observed.heroLoadedDuringReflow;
+      const coverContinuity =
+        observed.reflowCoverState !== null &&
+        observed.lastReflowCoverState !== null &&
+        observed.reflowCoverState.coversRestoredOnReflow > 0 &&
+        observed.reflowCoverState.coverLoaded -
+          observed.reflowCoverState.coversRestoredOnReflow <=
+          1 &&
+        observed.lastReflowCoverState.coverLoaded -
+          observed.lastReflowCoverState.coversRestoredOnReflow <=
+          1 &&
+        observed.lastReflowCoverState.coverLoaded >=
+          observed.reflowCoverState.coverLoaded &&
+        observed.lastReflowCoverState.coverLoaded <=
+          observed.reflowCoverState.coverLoaded + 1 &&
+        observed.lastReflowCoverState.placeholderCount ===
+          observed.lastReflowCoverState.cardCount -
+            observed.lastReflowCoverState.coverLoaded &&
+        observed.lastReflowCoverState.focusCoverAvailable === true &&
+        observed.coverBulkStayedPaused;
       const frameCountValid = observed.probe.reflowFrames > 0;
       const focusPresent =
         observed.probe.focusOutlined === true &&
@@ -505,6 +581,7 @@ async function main() {
         queueSynced &&
         durations &&
         heroPaused &&
+        coverContinuity &&
         frameCountValid &&
         focusPresent &&
         fps >= MIN_FPS &&
@@ -530,6 +607,13 @@ async function main() {
         queueSynced,
         durations,
         heroPaused,
+        coverContinuity,
+        coversRestoredOnReflow: observed.reflowCoverState?.coversRestoredOnReflow ?? 0,
+        focusCoverAvailable: observed.lastReflowCoverState?.focusCoverAvailable ?? false,
+        coverLoadedAtReflowStart: observed.reflowCoverState?.coverLoaded ?? 0,
+        coverLoadedAtReflowEnd: observed.lastReflowCoverState?.coverLoaded ?? 0,
+        placeholderCountAtReflowEnd: observed.lastReflowCoverState?.placeholderCount ?? 0,
+        coverBulkStayedPaused: observed.coverBulkStayedPaused,
         frameCountValid,
         focusPresent,
         ok,

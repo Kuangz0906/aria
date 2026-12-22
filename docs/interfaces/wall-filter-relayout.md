@@ -96,9 +96,16 @@ function reflowScaleAt(startScale: number, progress: number): number;
 ### 墙面接口与调度（`web/src/wall/scene.ts`）
 
 - `setTracks(tracks, { animate?: boolean })`：`animate` 默认 `false`，保持既有立即重建语义；实时曲库的 `App` 在筛选、排序、隐藏状态变化时传 `{ animate: true }`。
-- 重排从触发请求的 `setTracks` 入口计时，构建、卡片/标签更新与动画合计不超过 800ms。重排期间暂停新的基础封面、高清前景层和 800px hero 请求，完成后重新调度；减少动态效果偏好下直接落终态。
+- 重排从触发请求的 `setTracks` 入口计时，构建、卡片/标签更新与动画合计不超过 800ms。重排期间暂停批量基础封面、高清前景层和 800px hero 请求，完成后重新调度；减少动态效果偏好下直接落终态。
 - 优先按曲目 ID 保留当前焦点；原焦点曲目被移除时停在既有视角最近的可用列。焦点权重、亮度角、轮廓、hero、DOM 标签与着色器中的卡片角随重排逐帧更新。
 - 指针按下/拖动、滚轮、键盘、`setFocus`、`setAngle`、运行中切到减少动态或再次重建都会取消当前重排并精确收敛到终态，之后的新交互以终态为起点。
+
+### 封面连续性缓存（`web/src/wall/cover-cache.ts`）
+
+- 已解码的 128px 基础封面按“曲目 ID + 封面 URL”存入场景内 256 项 LRU；容量覆盖活动视野 ±20 列的最多 205 张真实卡，并随新加载推进淘汰最久未用项。
+- 重建前只检查新布局中仍处于活动窗口且键精确匹配的姿势：移除的曲目不在新布局中，封面 URL 变化会产生不同键，二者都不会复用旧图。
+- 命中缓存的封面在新图集创建后、首帧重排渲染前同步 `assign`，把透明度直接设为 1，并立即提交实例属性和图集上传；`loaded` 同步标记后，加载泵会跳过这些槽位，不重复取图。
+- 原焦点曲目被筛掉而新焦点尚无缓存时，重排期间只允许为当前焦点补一张 128px 基础封面并立即显示；其余基础封面、高清前景层和 hero 仍保持暂停。命中缓存时不会产生这次请求。
 
 ### 探针扩展（`window.__wallProbe`）
 
@@ -110,10 +117,12 @@ function reflowScaleAt(startScale: number, progress: number): number;
 | `lastReflowMs` | 最近一次重排从请求入口到结束的毫秒数（含构建） |
 | `reflowDurationMs` | 动画目标时长，正常为 720ms |
 | `reflowFrames` | 最近一次重排实际推进的动画帧数 |
+| `coversRestoredOnReflow` | 最近一次重建在首帧前从解码缓存同步装回新图集的基础封面数 |
+| `focusCoverAvailable` | 当前焦点是否已有基础封面；缓存命中或重排中的单张焦点补齐成功时为 `true` |
 | `setTracks(tracks, options?)` | 更新墙面；默认立即生效，`{ animate: true }` 启用重排 |
 
 ## 验证契约
 
-- 单元：`web/src/wall/refilter.test.ts` 覆盖筛选、歌单/平台组合、两种排序、隐藏开关、稳定性、空结果与“无残留卡片”；`web/src/wall/reflow.test.ts` 覆盖 720ms 缓动、保留/新增起点、最短角插值与比例变化；`library.test.ts` 覆盖同步派生与控件状态保留；`controller.test.ts` 覆盖空闲与当前曲目被筛掉时的队列同步。
-- 实机：`node .agents/skills/verify-aria/scripts/wall-refilter.mjs` 在隔离端口用 2000 首双平台夹具切换全部筛选、两种排序与隐藏开关，逐项核对完整 `trackIds`、卡片/补位数量、可见标签 ID、空闲队列长度、重排时长、帧率与 hero 暂停。
+- 单元：`web/src/wall/refilter.test.ts` 覆盖筛选、歌单/平台组合、两种排序、隐藏开关、稳定性、空结果与“无残留卡片”；`web/src/wall/reflow.test.ts` 覆盖 720ms 缓动、保留/新增起点、最短角插值与比例变化；`cover-cache.test.ts` 覆盖无歧义缓存键、LRU 淘汰、活动窗口/距离排序及封面变更不命中；`library.test.ts` 覆盖同步派生与控件状态保留；`controller.test.ts` 覆盖空闲与当前曲目被筛掉时的队列同步。
+- 实机：`node .agents/skills/verify-aria/scripts/wall-refilter.mjs` 在隔离端口用 2000 首双平台夹具（每首封面颜色和编号不同）切换全部筛选、两种排序与隐藏开关，逐项核对完整 `trackIds`、卡片/补位数量、可见标签 ID、空闲队列长度、重排时长、帧率、hero 暂停，以及重排首尾的缓存恢复数、占位数和焦点封面可用性；重排期间基础封面只允许出现当前焦点至多一张补齐。
 - 性能：失败线为操作到完成超过 800ms，或重排期间低于 55 FPS；脚本同时记录实际墙钟耗时、探针耗时、重排帧数与 FPS。
