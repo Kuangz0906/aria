@@ -1,6 +1,6 @@
 # S41 播放条与队列
 
-实现契约（2026-12-21，S46 于 2026-12-22 扩展播放模式、音质、预取与地址续取）。本切片在 S40 点播之上补齐底部播放条与播放队列：队列是当前范围内的全部可播放歌曲，从所点那首开始首尾循环；一首结束自动下一首；播放条提供封面缩略图、歌名、歌手、可拖动进度条与悬停时间、播放/暂停、上一首/下一首、音量与静音；播放条显示的曲目与焦点卡一致，焦点卡随播放曲目切换移动。
+实现契约（2026-12-21，S46 于 2026-12-22 扩展播放模式、音质、预取与地址续取，同日晚间将底部界面改为整组默认隐藏）。真实曲库页默认只显示专辑墙；焦点信息条与播放条作为底部整组，鼠标移到屏幕底边时淡入。队列是当前范围内的全部可播放歌曲，从所点那首开始首尾循环；一首结束自动下一首；播放条提供封面缩略图、歌名、歌手、可拖动进度条与悬停时间、播放/暂停、上一首/下一首、音量与静音；播放条显示的曲目与焦点卡一致，焦点卡随播放曲目切换移动。
 
 分层：`queue.ts` 是纯函数队列模型；S41 时 `controller.ts` 复用 S40 的 `audio.ts` 作为底层传输。S46 起控制器直接拥有取流、令牌、媒体元素、地址缓存、刷新定时器与播放模式规划，`audio.ts` 保留为 S40 的独立点播控制器；具体新增契约见 `playback-modes-quality.md`。`web/src/ui/playbar/**` 只读控制器状态并调用其方法。
 
@@ -121,6 +121,17 @@ export function createPlaybackController(options?: {
 - 底层连接：控制器把自身监听注入底层 `dispatch`（不触发底层默认的 `window` 派发），并把自己创建的音频元素通过 `createAudio` 交给底层；控制器在同一元素上监听 `timeupdate`、`durationchange`、`loadedmetadata`、`seeked`、`playing`、`ended`、`error` 等媒体事件。同一曲目失败后重试沿用 S40 底层行为。
 - `isPlaybackState` 校验对象形状：`status` 为五种取值之一，`trackId`/`message` 为 `string | null`，`positionMs`/`durationMs` 为有限非负数，`volume` 为 `[0, 1]` 内有限数，`muted` 为布尔，`queueIndex`/`queueLength` 为整数且 `queueLength >= 0`。
 
+## 底部整组（`web/src/ui/bottomdock/BottomDock.tsx`、`bottomdock.css`，新增）
+
+- 真实曲库页把 `FocusBar` 与 `PlayBar` 作为同一组渲染在 `div.bottom-dock` 内；`?fixture=2000` 不渲染这层，仍单独显示 `FocusBar` 供焦点卡场景验证。
+- `shouldRevealBottomDock(distanceFromBottom, currentlyVisible)` 是纯函数：隐藏状态只有 `distanceFromBottom <= 12` 才显示；已显示状态保持到 `distanceFromBottom <= 188`，超过 188 后收起。12px 与 188px 之间形成迟滞，避免边界抖动。
+- `BottomDock` 监听 `window.pointermove`（忽略触摸）与 `pointerdown`（只处理触摸），以指针到视口底边的距离切换 `data-visible="true"|"false"`；窗口失焦或鼠标离开文档时收起。
+- `.bottom-dock` 固定覆盖视口，`z-index: 20`，默认 `opacity: 0`、`pointer-events: none`、`transform: translateY(18px)`，以 200ms 透明度 / 220ms 位移过渡；默认状态下整层不拦截专辑墙点击。`.bottom-dock .playbar` 在组隐藏时同样 `pointer-events: none`。
+- `.bottom-dock--visible` 或 `.bottom-dock--focus-visible` 时整组变为 `opacity: 1`、归位，并只把组内 `.playbar` 恢复为 `pointer-events: auto`；`.focusbar` 自身始终不接收指针。组件通过根节点 `focusin` / `focusout` 在下一帧检查当前 `:focus-visible` 并维护 `.bottom-dock--focus-visible`，因此键盘焦点进入底部控件时即使 `data-visible` 仍为 `false` 也会显示整组，而鼠标点击留下的普通焦点不会在移开后粘住整组。`BottomDock` 还在窗口 `pointermove` 中检测 `.playbar--timeline-active`，拖动进度条期间不按指针位置收起；释放后的下一帧再按 12px / 188px 阈值判定。
+- 不在这层使用 `:has()` 选择器。实测即使夹具页不渲染 `.bottom-dock`，`.bottom-dock:has(:focus-visible)` 仍会把专辑墙帧率从约 97 FPS 拉到约 59 FPS；键盘焦点与拖动状态由组件事件维护，样式只匹配普通类名。
+- 呼出底部整组只显示焦点信息条与播放条主体；播放条内 `.playbar__timeline` 仍按自己的悬停 / 键盘焦点 / 拖动规则显示，鼠标停在视口底边但未进入 `.playbar` 时时间轴保持隐藏。
+- `prefers-reduced-motion: reduce` 时关闭整组过渡。
+
 ## 播放条（`web/src/ui/playbar/PlayBar.tsx`、`playbar.css`，新增）
 
 - 仅普通视图且墙上至少有一首曲目时渲染（`?fixture=2000` 不渲染）。Props：`controller: PlaybackController | null` 与 `tracks: readonly WallTrack[]`；组件订阅 `PLAYBACK_STATE_EVENT`（用 `isPlaybackState` 校验）并读取 `controller.state()` 初始化。
@@ -141,7 +152,7 @@ export function createPlaybackController(options?: {
   - 指针移到进度条上未拖动时同样按位置更新 `.playbar__hover-time` 文本并显示；移出且未拖动时清空文本并隐藏。
   - 进度条键盘：`ArrowLeft` / `ArrowRight` 以 5 秒步长调用 `controller.seek`。
   - 拖动期间显示的当前时间与填充宽度用本地 `displayMs`，不被外部状态覆盖；结束后回到 `state.positionMs`。
-- 布局：`.playbar` 固定底部居中（`bottom: 18px`，`z-index: 20`，宽 `min(860px, calc(100vw - 32px))`，玻璃拟态与现有面板一致，`pointer-events: auto`）。`.focusbar` 上移到 `bottom: 118px`，`.wall-notice` 上移到 `bottom: 190px`，三者与顶栏互不遮挡。
+- 布局：`.playbar` 固定底部居中（`bottom: 18px`，`z-index: 20`，宽 `min(940px, calc(100vw - 32px))`，玻璃拟态与现有面板一致）。默认随 `BottomDock` 隐藏且 `pointer-events: none`；整组可见时才可交互。`.focusbar` 上移到 `bottom: 118px`，`.wall-notice` 上移到 `bottom: 190px`，三者与顶栏互不遮挡。
 
 ## 接线（`web/src/App.tsx`、`web/src/ui/focusbar/FocusBar.tsx`，修改）
 
@@ -151,10 +162,10 @@ export function createPlaybackController(options?: {
   - `status === 'failed'` 且 `message` 非空 → 显示 `.wall-notice`；其余状态（含 `paused`）清掉提示。
   - `trackId` 非空且 `status !== 'failed'` 时，只有该 `trackId` 与上一次同步的曲目不同才继续：若 `visibleTracks` 中存在该曲目且 `window.__wallProbe.focusIndex` 不等于其索引，调用 `probe.setFocus(index)`。因此上一首/下一首、自动下一首和首次起播会让墙随之转动，而同一曲目的 `timeupdate`、暂停、seek、音量或队列位置快照不会把用户拖拽/滚轮漫游后的焦点抢回正在播放的卡；点击切换时墙已在点选时聚焦，`loading/playing` 快照因索引相同跳过重复转动。
 - `FocusBar` 保留焦点歌名/歌手显示，不再订阅 `playback:state`，也不再渲染进度条；播放进度只在底部播放条呈现。
-- 渲染：普通视图且 `visibleTracks.length > 0` 时渲染 `<PlayBar controller={controller} tracks={visibleTracks} />`；`?fixture=2000` 视图不渲染播放条。
+- 渲染：普通视图且 `visibleTracks.length > 0` 时用 `<BottomDock>` 同时包住 `<FocusBar accent={coverAccent} />` 与 `<PlayBar controller={controller} tracks={visibleTracks} accent={coverAccent} />`；`?fixture=2000` 只渲染 `<FocusBar>`，不渲染底部整组或播放条。
 
 ## 验证契约
 
 - 单元：`web/src/playback/queue.test.ts` 覆盖只保留可播放曲目、从所点曲目旋转、未命中/`null` 回退首首、`queueCurrent`、下一首/上一首、首尾循环、单曲队列与空队列；`web/src/playback/controller.test.ts` 覆盖 `play` 建队与起播、`next`/`previous` 循环并切换、暂停/继续、`ended` 自动下一首与末首回卷、`seek` 夹取与 `seeked` 校准、`timeupdate`/`durationchange` 进度、音量夹取与静音、`stop`/`dispose`、`isPlaybackState` 校验。S40 的 `audio.test.ts` 保持通过。
-- 实机：`verify.mjs app --scenario playbar` 在真实 Chrome 中走临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，假登录后以路由桩提供 5 首曲目（4 首可播放带彩色 data URL 封面 + 1 首不可播放）与每首不同频率的 12 秒 WAV 音调，真实鼠标点当前可见的第一张可播卡（5 行布局中索引 1 所在行；索引 0 的下排卡在 900 高视口下被底部播放条遮挡）开始播放，依次验证：播放条可见、标题/歌手与焦点卡及 `.focusbar__title` 一致、封面缩略图已加载；播放条默认 `timelineOpacity=0`、`pointerEvents=none`，鼠标移入播放条后为 `1/auto`，移开后回到 `0/none`，键盘聚焦进度条时为 `1/auto`；全页 `progressControlCount=1`，`.playbar__progress` 为 1，`.focusbar__progress` 为 0；上一首/下一首切换曲目且焦点卡与播放条同步，首首上一首回卷到末首、末首下一首回到首首；暂停后 `<audio>.paused` 为真且按钮变为 `播放`，继续后恢复；悬停进度条显示对应 `mm:ss` 时间；拖动进度条后 `seeked` 事件在 200ms 内到达，`currentTime` 落到目标位置附近并继续前进，播放条当前时间与填充宽度更新；静音切换 `audio.muted` 与按钮标签，音量滑块设为 40 后 `audio.volume` 约为 0.4；把进度拖到曲尾等待自动下一首（末首时回卷到首首）且焦点卡同步；最后在音频播放中拖动墙面并在归位后等待 900ms，确认焦点停在漫游结果、不被后续 `timeupdate` 拉回播放曲目，期间音频继续前进；控制台无错误；写出 `artifacts/playbar.png`。
+- 实机：`verify.mjs app --scenario playbar` 在真实 Chrome 中走临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，假登录后以路由桩提供 5 首曲目（4 首可播放带彩色 data URL 封面 + 1 首不可播放）与每首不同频率的 12 秒 WAV 音调，真实鼠标点当前可见的第一张可播卡（索引 0）开始播放，依次验证：初始和首次播放时 `.bottom-dock` 为 `data-visible=false`、`opacity=0`、播放条 `pointer-events=none`，标题/歌手仍与焦点卡及隐藏的 `.focusbar__title` 同步、封面缩略图已加载；鼠标移到视口底边 6px 后整组为 `opacity=1`、播放条 `pointer-events=auto`，此时时间轴仍为 `0/none`；鼠标移回墙面后整组再次 `0/none`；真实 Tab 键导航进入各底部控件并聚焦进度条时整组与时间轴临时显示；全页 `progressControlCount=1`，`.playbar__progress` 为 1，`.focusbar__progress` 为 0；上一首/下一首切换曲目且焦点卡与播放条同步，首首上一首回卷到末首、末首下一首回到首首；暂停后 `<audio>.paused` 为真且按钮变为 `播放`，继续后恢复；悬停进度条显示对应 `mm:ss` 时间；拖动进度条后 `seeked` 事件在 200ms 内到达，`currentTime` 落到目标位置附近并继续前进，播放条当前时间与填充宽度更新；静音切换 `audio.muted` 与按钮标签，音量滑块设为 40 后 `audio.volume` 约为 0.4；把进度拖到曲尾等待自动下一首（末首时回卷到首首）且焦点卡同步；最后在音频播放中拖动墙面并在归位后等待 900ms，确认焦点停在漫游结果、不被后续 `timeupdate` 拉回播放曲目，期间音频继续前进；控制台无错误；写出 `artifacts/playbar.png`。
 - 性能：指标为拖动提交到 `seeked` 事件（页面内捕获 `pointerup` 时间戳到 `<audio>` 的 `seeked` 事件），失败线 200ms；做多次拖动取 p95 与最大值。计划中的 `probe app --scenario seek` 命令行探针仍未实现，由验证脚本在页面内计时并在证据中注明；基线为 S40 的点选到出声 p95（423ms）。拖动期间不实时 seek，只在抬起时提交一次。

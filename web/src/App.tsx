@@ -5,6 +5,7 @@ import { useLibraryStore } from './state/library.ts';
 import { AccountEntry } from './ui/account/AccountEntry.tsx';
 import { AccountPage } from './ui/account/AccountPage.tsx';
 import { BindModal } from './ui/account/BindModal.tsx';
+import { BottomDock } from './ui/bottomdock/BottomDock.tsx';
 import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
 import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
@@ -213,9 +214,12 @@ export function App() {
       style={coverAccent === '' ? undefined : ({ '--cover-accent': coverAccent } as CSSProperties)}
     >
       <div className="scene" aria-hidden="true" />
-      {(wallFixture || visibleTracks.length > 0) && <FocusBar accent={coverAccent} />}
+      {wallFixture && <FocusBar accent={coverAccent} />}
       {!wallFixture && visibleTracks.length > 0 && (
-        <PlayBar controller={controller} tracks={visibleTracks} accent={coverAccent} />
+        <BottomDock>
+          <FocusBar accent={coverAccent} />
+          <PlayBar controller={controller} tracks={visibleTracks} accent={coverAccent} />
+        </BottomDock>
       )}
       <div
         className={`wall-notice${notice !== null ? ' wall-notice--visible' : ''}`}

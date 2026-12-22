@@ -1,0 +1,32 @@
+.bottom-dock {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(18px);
+  transition:
+    opacity 200ms ease,
+    transform 220ms var(--ease);
+}
+
+.bottom-dock .playbar {
+  pointer-events: none;
+}
+
+.bottom-dock--visible,
+.bottom-dock--focus-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.bottom-dock--visible .playbar,
+.bottom-dock--focus-visible .playbar {
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bottom-dock {
+    transition: none;
+  }
+}

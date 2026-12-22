@@ -8,7 +8,7 @@ With `?fixture=2000` one card in the centre of the wall is the focus: it is enla
 - `focus-brightness` brightness is computed in the shader from a per-instance angle and a `uFocusAngle` uniform, shared by the card body and the cover layer. The uniform holds the focus card's wall-local angle, so the dimming stays attached to that card as the wall turns. `cards.ts` overrides the pure function's π/3 default with `angularStep * 6`, about six columns on the 2000-track wall, because π/3 spans ~67 columns and the visible flanks would barely dim. The GLSL and JS formulas are kept identical.
 - `focus-transform` `cards.ts` rescales and advances only the outgoing and incoming focus cards, leaving the other instances untouched. The highlight outline is a separate mesh that follows the focused card.
 - `focus-control` `scene.ts` owns `focusIndex`, defaults it to the card nearest the view centre, and moves it on `ArrowLeft`/`ArrowRight`, turning the wall so the new focus is centred. Programmatic `setAngle` re-focuses the nearest card without snapping the wall back to its exact angle, so the enlarged card, the WebGL outline, the info strip and the dimming always agree. `window.__wallProbe` adds `focusIndex`, `setFocus(index)`, `focusTitle`, `focusArtist`, `focusAngle` and `focusOutlined`.
-- `focusbar` `web/src/ui/focusbar/**` is a DOM overlay showing only `歌名 - 歌手`; it has no playback progressbar. Playback progress lives in the bottom playbar as a single draggable timeline that is hidden until hover or keyboard focus.
+- `focusbar` `web/src/ui/focusbar/**` is a DOM overlay showing only `歌名 - 歌手`; it has no playback progressbar. In `?fixture=2000` it is independently visible so focus tests can read it. On the live wall it belongs to `.bottom-dock` together with the playbar and is hidden by default; reaching the bottom 12px reveals the whole group and returning beyond 188px hides it again. Playback progress lives in the bottom playbar as a single draggable timeline that is hidden until that revealed playbar is hovered or keyboard-focused.
 
 ## How to get to it (user POV)
 
@@ -29,6 +29,7 @@ Preconditions:
 ## Gotchas
 
 - At operator request on 2026-12-22 the focus strip's decorative progress bar was removed so the app keeps only the playbar's draggable progress control. Do not reintroduce `.focusbar__progress` or assert a progressbar in the focus strip.
+- Do not apply the live bottom-dock hide rule to the `?fixture=2000` standalone focus strip: fixture tests expect `.focusbar__title` to be readable without moving the pointer to the bottom edge. The live wall is the only view wrapped in `BottomDock`.
 - The playlist drawer has its own `.import-progress__bar` (`role="progressbar"`, label `导入进度`) while importing; it is unrelated to playback progress.
 - After the S33 bounded cover window, the focused card shows its real fixture cover instead of an evicted placeholder, so the centre/flank dimming read is stronger and stable: latest run read centre `117.05`, flank `48.97`, `fps: 134.17`.
 - The fixture covers are numbered SVG colour blocks, so the enlarged focus card shows its index as the stand-in for album art.

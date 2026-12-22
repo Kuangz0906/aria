@@ -1286,8 +1286,13 @@ async function readPlaybarSnapshot(page) {
     const next = document.querySelector('button[aria-label="下一首"]');
     const toggle = document.querySelector('.playbar__btn--primary');
     const region = document.querySelector('.playbar');
+    const bottomDock = document.querySelector('.bottom-dock');
     const timeline = document.querySelector('.playbar__timeline');
     const focusbar = document.querySelector('.focusbar');
+    const dockStyle =
+      bottomDock instanceof HTMLElement ? globalThis.getComputedStyle(bottomDock) : null;
+    const regionStyle =
+      region instanceof HTMLElement ? globalThis.getComputedStyle(region) : null;
     const timelineStyle =
       timeline instanceof HTMLElement ? globalThis.getComputedStyle(timeline) : null;
     const rectOf = (element) => {
@@ -1308,6 +1313,9 @@ async function readPlaybarSnapshot(page) {
       title: document.querySelector('.playbar__title')?.textContent ?? null,
       artist: document.querySelector('.playbar__artist')?.textContent ?? null,
       focusbarTitle: document.querySelector('.focusbar__title')?.textContent ?? null,
+      dockVisible: bottomDock instanceof HTMLElement ? bottomDock.dataset.visible ?? null : null,
+      dockOpacity: dockStyle?.opacity ?? null,
+      playbarPointerEvents: regionStyle?.pointerEvents ?? null,
       timelineOpacity: timelineStyle?.opacity ?? null,
       timelinePointerEvents: timelineStyle?.pointerEvents ?? null,
       timelineActive:
@@ -1394,6 +1402,30 @@ async function waitForPlaybarTimeline(page, visible, timeout = 1500) {
   );
 }
 
+async function waitForBottomDock(page, visible, timeout = 1500) {
+  await page.waitForFunction(
+    (expected) => {
+      const dock = document.querySelector('.bottom-dock');
+      const playbar = document.querySelector('.playbar');
+      if (!(dock instanceof HTMLElement) || !(playbar instanceof HTMLElement)) return false;
+      const opacity = Number.parseFloat(globalThis.getComputedStyle(dock).opacity);
+      const pointerEvents = globalThis.getComputedStyle(playbar).pointerEvents;
+      return expected
+        ? opacity === 1 && pointerEvents === 'auto'
+        : dock.dataset.visible === 'false' && opacity === 0 && pointerEvents === 'none';
+    },
+    visible,
+    { timeout, polling: 20 },
+  );
+}
+
+async function revealBottomDock(page) {
+  const viewport = page.viewportSize();
+  if (viewport === null) throw new Error('viewport missing');
+  await page.mouse.move(viewport.width / 2, viewport.height - 6);
+  await waitForBottomDock(page, true);
+}
+
 async function waitForPlaybarTrack(page, expected, timeout = 6000) {
   await page.waitForFunction(
     ({ name, artist, index }) => {
@@ -1436,6 +1468,7 @@ async function runPlaybar() {
     navigation: [],
     pauseResume: null,
     hover: [],
+    bottomDock: null,
     timelineVisibility: null,
     progressControls: null,
     seekSamples: [],
@@ -1673,6 +1706,24 @@ async function runPlaybar() {
       requestIds: streamRequests.slice(requestsBeforeFirst).map((entry) => entry.trackId),
       titleMatchesFocusCard: firstSnapshot.title === firstSnapshot.focusProbeTitle,
     };
+    await revealBottomDock(page);
+    const revealedDock = await readPlaybarSnapshot(page);
+    result.bottomDock = {
+      hidden: {
+        visible: firstSnapshot.dockVisible,
+        opacity: firstSnapshot.dockOpacity,
+        playbarPointerEvents: firstSnapshot.playbarPointerEvents,
+        timelineOpacity: firstSnapshot.timelineOpacity,
+      },
+      revealed: {
+        visible: revealedDock.dockVisible,
+        opacity: revealedDock.dockOpacity,
+        playbarPointerEvents: revealedDock.playbarPointerEvents,
+        timelineOpacity: revealedDock.timelineOpacity,
+      },
+      left: null,
+      focused: null,
+    };
 
     // prev / next navigation including wrap-around and skipping the unplayable track.
     // Queue rotated at the clicked track (stub index 0): [0, 1, 3, 4].
@@ -1762,9 +1813,11 @@ async function runPlaybar() {
     const sliderY = sliderRect.y + sliderRect.height / 2;
     await page.mouse.move(960, 400);
     await waitForPlaybarTimeline(page, false);
+    await waitForBottomDock(page, false);
     const hiddenTimeline = await readPlaybarSnapshot(page);
     const playbarRect = await page.locator('.playbar').boundingBox();
     if (playbarRect === null) throw new Error('playbar box missing');
+    await revealBottomDock(page);
     await page.mouse.move(
       playbarRect.x + playbarRect.width / 2,
       playbarRect.y + 22,
@@ -1811,7 +1864,14 @@ async function runPlaybar() {
     );
     await page.mouse.move(960, 400);
     await waitForPlaybarTimeline(page, false);
+    await waitForBottomDock(page, false);
     const leftTimeline = await readPlaybarSnapshot(page);
+    result.bottomDock.left = {
+      visible: leftTimeline.dockVisible,
+      opacity: leftTimeline.dockOpacity,
+      playbarPointerEvents: leftTimeline.playbarPointerEvents,
+      timelineOpacity: leftTimeline.timelineOpacity,
+    };
     result.timelineVisibility = {
       hidden: {
         opacity: hiddenTimeline.timelineOpacity,
@@ -1878,6 +1938,7 @@ async function runPlaybar() {
       });
 
     const performDrag = async (ratio) => {
+      await revealBottomDock(page);
       await page.mouse.move(
         playbarRect.x + playbarRect.width / 2,
         playbarRect.y + 22,
@@ -2099,11 +2160,29 @@ async function runPlaybar() {
     const afterVolumeKey = await readPlaybarSnapshot(page);
 
     const beforeProgressKey = await readPlaybarSnapshot(page);
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
     await page.mouse.move(960, 400);
     await waitForPlaybarTimeline(page, false);
-    await page.locator('.playbar__progress').focus();
+    await waitForBottomDock(page, false);
+    let progressFocused = false;
+    for (let step = 0; step < 40 && !progressFocused; step += 1) {
+      await page.keyboard.press('Tab');
+      progressFocused = await page.evaluate(
+        () => document.activeElement?.classList.contains('playbar__progress') === true,
+      );
+    }
+    if (!progressFocused) throw new Error('keyboard navigation did not reach the progress slider');
     await waitForPlaybarTimeline(page, true);
+    await waitForBottomDock(page, true);
     const focusedTimeline = await readPlaybarSnapshot(page);
+    result.bottomDock.focused = {
+      visible: focusedTimeline.dockVisible,
+      opacity: focusedTimeline.dockOpacity,
+      playbarPointerEvents: focusedTimeline.playbarPointerEvents,
+      timelineOpacity: focusedTimeline.timelineOpacity,
+    };
     result.timelineVisibility.focused = {
       opacity: focusedTimeline.timelineOpacity,
       pointerEvents: focusedTimeline.timelinePointerEvents,
@@ -2195,6 +2274,7 @@ async function runPlaybar() {
     // Currently on stub 4 (queue position 2); next moves to the last queue track (stub 0).
     const trackLast = stubTracks[0];
     const trackFirst = stubTracks[1];
+    await revealBottomDock(page);
     await page.locator('button[aria-label="下一首"]').click();
     await waitForPlaybarTrack(page, { track: trackLast, index: 0 });
     await performDrag(PLAYBAR_TAIL_RATIO);
@@ -2304,6 +2384,7 @@ async function runPlaybar() {
     const retryIndex = 4;
     // Use a fresh quality key so the retry-track request is not satisfied from
     // the auto/high cache populated during navigation.
+    await revealBottomDock(page);
     await page.locator('select.playbar__quality').selectOption('standard');
     await page.waitForFunction(
       (expectedTitle) => {
@@ -2390,6 +2471,7 @@ async function runPlaybar() {
     );
     const roamedAfterFailure = await readPlaybarSnapshot(page);
     try {
+      await revealBottomDock(page);
       await page.locator('button[aria-label="播放"]').click();
       await page.waitForFunction(
         ({ expectedIndex, expectedTitle }) => {
@@ -2503,6 +2585,9 @@ async function runPlaybar() {
       result.initial.audioElements === 0 &&
       result.initial.timelineOpacity === '0' &&
       result.initial.timelinePointerEvents === 'none' &&
+      result.initial.dockVisible === 'false' &&
+      result.initial.dockOpacity === '0' &&
+      result.initial.playbarPointerEvents === 'none' &&
       first !== null &&
       first.focusMatched === true &&
       first.titleMatchesFocusCard === true &&
@@ -2513,6 +2598,22 @@ async function runPlaybar() {
       first.snapshot.toggleLabel === '暂停' &&
       first.snapshot.timelineOpacity === '0' &&
       first.snapshot.timelinePointerEvents === 'none' &&
+      result.bottomDock?.hidden.visible === 'false' &&
+      result.bottomDock?.hidden.opacity === '0' &&
+      result.bottomDock?.hidden.playbarPointerEvents === 'none' &&
+      result.bottomDock?.hidden.timelineOpacity === '0' &&
+      result.bottomDock?.revealed.visible === 'true' &&
+      result.bottomDock?.revealed.opacity === '1' &&
+      result.bottomDock?.revealed.playbarPointerEvents === 'auto' &&
+      result.bottomDock?.revealed.timelineOpacity === '0' &&
+      result.bottomDock?.left.visible === 'false' &&
+      result.bottomDock?.left.opacity === '0' &&
+      result.bottomDock?.left.playbarPointerEvents === 'none' &&
+      result.bottomDock?.left.timelineOpacity === '0' &&
+      result.bottomDock?.focused.visible === 'false' &&
+      result.bottomDock?.focused.opacity === '1' &&
+      result.bottomDock?.focused.playbarPointerEvents === 'auto' &&
+      result.bottomDock?.focused.timelineOpacity === '1' &&
       result.progressControls?.playbar === 1 &&
       result.progressControls?.focusbar === 0 &&
       result.progressControls?.total === 1 &&
@@ -2601,6 +2702,7 @@ function buildModesQualityTracks() {
 }
 
 async function seekPlaybarToRatio(page, ratio) {
+  await revealBottomDock(page);
   const box = await page.locator('.playbar__progress').boundingBox();
   if (box === null) throw new Error('playbar progress is not visible');
   const x = box.x + box.width * ratio;
@@ -2853,6 +2955,7 @@ async function runModesQuality() {
     if (point === null) throw new Error('start card is not clickable');
     await page.mouse.click(point.x, point.y);
     await waitForPlaybarTrack(page, { track: startTrack, index: 1 });
+    await revealBottomDock(page);
 
     const defaultMode = await page.locator('.playbar__mode').getAttribute('data-mode');
     const defaultQuality = await page.locator('select.playbar__quality').inputValue();
