@@ -55,9 +55,9 @@
     "covers": 8,
     "baseline": {
       "samples": 24,
-      "medianMs": 11.274,
-      "minMs": 9.254,
-      "maxMs": 35.654,
+      "medianMs": 17.071,
+      "minMs": 13.53,
+      "maxMs": 47.215,
       "errors": 0,
       "errorDetails": [],
       "upstreamRequests": 24,
@@ -67,9 +67,9 @@
     },
     "cacheHit": {
       "samples": 24,
-      "medianMs": 7.929,
-      "minMs": 6.677,
-      "maxMs": 11.903,
+      "medianMs": 11.409,
+      "minMs": 9.503,
+      "maxMs": 36.202,
       "errors": 0,
       "errorDetails": [],
       "upstreamRequests": 0,
@@ -77,13 +77,13 @@
         "hit"
       ]
     },
-    "speedup": 1.422,
+    "speedup": 1.496,
     "faster": true,
     "upstreamRequestsDuringTiming": 24
   },
   "restart": {
     "log": {
-      "loadMs": 15,
+      "loadMs": 27.2,
       "entries": 49,
       "bytesMiB": 49,
       "limitMiB": 50

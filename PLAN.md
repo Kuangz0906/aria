@@ -626,14 +626,15 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S51 封面磁盘缓存
 
-- [ ] 依赖：S33、S31。分支 `s51/cover-cache`，自 `main`。
-- [ ] 只改：`server/src/cache/**`、`server/src/http/cover.ts`
-- [ ] 唯一改动：封面经本地服务代理并落盘，按最近最少使用淘汰，默认上限 500MB。墙改走代理。
-- [ ] 可见结果：第二次打开时，封面立刻出现。
-- [ ] 单元：淘汰顺序与超限触发。
-- [ ] 实机：断网后重启，曲库与封面仍在。上限设为 50MB 并导入足量封面，缓存目录不超过 50MB。
-- [ ] 性能：指标是缓存命中的延迟。探针是 `curl -w` 的计时。基线是 S31 的透传。失败线是命中比透传还慢。
+- [x] 依赖：S33、S31。分支 `s51/cover-cache`，自 `main`。
+- [x] 只改：`server/src/cache/**`、`server/src/http/cover.ts`（实际执行：另改 `server/src/index.ts` 接线与启动日志，新增 `server/src/http/cover.test.ts`，同步接口文档、项目验证 skill 与证据文件。）
+- [x] 唯一改动：封面经本地服务代理并落盘，按最近最少使用淘汰，默认上限 500MB。墙改走代理。
+- [x] 可见结果：第二次打开时，封面立刻出现。
+- [x] 单元：淘汰顺序与超限触发。
+- [x] 实机：断网后重启，曲库与封面仍在。上限设为 50MB 并导入足量封面，缓存目录不超过 50MB。
+- [x] 性能：指标是缓存命中的延迟。探针是 `curl -w` 的计时。基线是 S31 的透传。失败线是命中比透传还慢。
 - pstack：Feature、tdd。
+- 证据（2026-12-22）：提交 `78a5031`（接口契约）、`19baaad`（磁盘 LRU 缓存、路由与启动接线）、`1e2c7c9`（真实服务验证脚本与证据）。越界文件（不在原“只改”清单）：`server/src/index.ts`、`server/src/cache/cover-cache.test.ts`、`server/src/http/cover.test.ts`、`docs/interfaces/{README,http-api,cover-cache}.md`、项目验证 skill（`cover-cache.mjs`、`features/cover-cache.md`、`features/cover-loading.md`、`features/README.md`、`SKILL.md`、`artifacts/cover-cache.json`）。单元：`npm run check` 退出 0（Vitest 32 文件 363 通过 / 10 跳过，Python 82，Node 28）；封面缓存与路由专项覆盖 URL/size 分键、重启恢复、命中刷新 LRU、淘汰顺序、单条超限、损坏与临时文件清理、并发写入、`0` 关闭不碰磁盘、缓存异常降级、上游失败不缓存及既有 URL/size/SSRF 校验。实机：`node .agents/skills/verify-aria/scripts/cover-cache.mjs` 退出 0（`ok:true`，证据 `artifacts/cover-cache.json`）；50 MiB 上限下预热 56 张 1 MiB 封面全部 `miss` 且上游 56 次，落盘 49 对 `.bin`/`.json` 共 51,382,968 字节、无临时或多余文件，最旧条目已淘汰且重取为 `miss`，8 张近期封面保留；关闭封面源并用同一 `MFR_DATA_DIR` 重启后启动日志恢复 49 条，`GET /api/library` 返回 200（1 歌单 / 1 曲目），已缓存封面返回 200 `hit` 且字节一致，未缓存地址返回 502。性能：无缓存透传与磁盘命中各 24 个交替样本，透传中位 17.071 ms（13.53–47.215 ms，24 次上游请求），命中中位 11.409 ms（9.503–36.202 ms，0 次上游请求），加速 1.496 倍，两侧零错误，通过失败线。探针偏差：计划写 `curl -w`，实际脚本用同机 HTTP 客户端按 `performance.now` 记录完整响应耗时；基线是同一实现以 `MFR_COVER_CACHE_MAX_BYTES=0` 启动。未跑 interrogate（本切片无评审门）。
 
 #### S52 画质档位
 
