@@ -42,7 +42,6 @@ export interface WallProbe {
   fillCount: number;
   labelCount: number;
   angle: number;
-  rippleTime: number;
   coverLoaded: number;
   coverFailed: number;
   placeholderCount: number;
@@ -373,7 +372,8 @@ export function mountWall(
       }
     }
     probe.focusVisible =
-      dominantIndex !== null &&
+      dominantIndex === null ||
+      dominantWeight < 0.5 ||
       isFocusVisible(dominantIndex, dominantWeight, cards.group.rotation.y);
   }
 
@@ -479,7 +479,6 @@ export function mountWall(
     const startedAt = initial ? mountStartedAt : performance.now();
     const preservedRotation = hasWall ? cards.group.rotation.y : 0;
     const previousFocus = focusIndex;
-    const previousRippleTime = probe.rippleTime;
     focusTransition = null;
     focusWeights = new Map();
     focusBrightnessAngle = preservedRotation;
@@ -508,7 +507,6 @@ export function mountWall(
     layout = computeWallLayout(nextTracks, { minimumColumns: minimumWallColumns(nextTracks.length) });
     atlas = createCoverAtlas(layout.poses.length);
     cards = createCards(layout, atlas);
-    cards.ripple.time.value = previousRippleTime;
     scene.add(cards.group);
     hasWall = true;
 
@@ -550,7 +548,6 @@ export function mountWall(
     fillCount: 0,
     labelCount: 0,
     angle: 0,
-    rippleTime: 100,
     coverLoaded: 0,
     coverFailed: 0,
     placeholderCount: 0,
@@ -632,9 +629,6 @@ export function mountWall(
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObject(cards.mesh, false);
     if (hits.length > 0) {
-      cards.ripple.center.copy(hits[0].point);
-      cards.ripple.time.value = 0;
-      probe.rippleTime = 0;
       const pick = pickInstance(layout, hits[0].instanceId);
       if (pick.kind === 'track') {
         setFocusAt(pick.index);
@@ -651,9 +645,7 @@ export function mountWall(
     if (disposed) return;
     const now = performance.now();
     const deltaMs = Math.min(now - lastFrameAt, 100);
-    cards.ripple.time.value += deltaMs / 1000;
     lastFrameAt = now;
-    probe.rippleTime = cards.ripple.time.value;
     advanceFocusTransition(now);
     let opacityChanged = false;
     for (const index of loaded) {
