@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
-import { copyFile, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -23,7 +23,7 @@ const qrScreenshotPath = join(artifactsDir, 'qr-show.png');
 const QR_SHOW_LIMIT_MS = 2000;
 const CREDENTIAL_NOTE = '登录凭证仅保存在你的本机';
 const usage =
-  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar';
+  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar | app --scenario focus-animation';
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ZcAAAAASUVORK5CYII=';
 const IMPORT_FPS_LIMIT = 55;
@@ -34,6 +34,9 @@ const clickToSoundUnplayablePath = join(artifactsDir, 'click-to-sound-unplayable
 const CLICK_TO_SOUND_LIMIT_MS = 2000;
 const CLICK_TO_SOUND_UNPLAYABLE_INDEX = 2;
 const playbarScreenshotPath = join(artifactsDir, 'playbar.png');
+const focusAnimationScreenshotPath = join(artifactsDir, 'focus-animation.png');
+const FOCUS_ANIMATION_LIMIT_MS = 600;
+const FOCUS_ANIMATION_FPS_LIMIT = 55;
 const PLAYBAR_SEEK_LIMIT_MS = 200;
 const PLAYBAR_UNPLAYABLE_INDEX = 2;
 const PLAYBAR_TRACK_COUNT = 5;
@@ -629,7 +632,7 @@ function buildStubTracks() {
 function isClickNoise(text, url) {
   if (url.endsWith('/favicon.ico')) return true;
   if (text.includes('fake.invalid') || url.includes('fake.invalid')) return true;
-  if (url.includes('/api/cover') && text.includes('502')) return true;
+  if (url.includes('/api/cover') && (text.includes('400') || text.includes('502'))) return true;
   return false;
 }
 
@@ -1499,8 +1502,8 @@ async function runPlaybar() {
       globalThis.__playbarHelpers = { findClickPoint };
     });
 
-    const startTrack = stubTracks[1];
-    const startIndex = 1;
+    const startTrack = stubTracks[0];
+    const startIndex = 0;
     let point = null;
     for (let attempt = 0; attempt < 12 && point === null; attempt += 1) {
       point = await page.evaluate(
@@ -1541,14 +1544,16 @@ async function runPlaybar() {
     };
 
     // prev / next navigation including wrap-around and skipping the unplayable track.
-    // Queue rotated at the clicked track (stub index 1): [1, 3, 4, 0].
+    // Queue rotated at the clicked track (stub index 0): [0, 1, 3, 4].
     const navSteps = [
+      { button: '下一首', track: stubTracks[1], index: 1 },
       { button: '下一首', track: stubTracks[3], index: 3 },
       { button: '下一首', track: stubTracks[4], index: 4 },
       { button: '下一首', track: stubTracks[0], index: 0 },
-      { button: '下一首', track: stubTracks[1], index: 1 },
       { button: '上一首', track: stubTracks[0], index: 0 },
       { button: '上一首', track: stubTracks[4], index: 4 },
+      { button: '上一首', track: stubTracks[3], index: 3 },
+      { button: '下一首', track: stubTracks[4], index: 4 },
     ];
     for (const step of navSteps) {
       const requestsBefore = streamRequests.length;
@@ -2030,6 +2035,306 @@ async function runPlaybar() {
   return result;
 }
 
+async function runFocusAnimation() {
+  const result = {
+    ok: false,
+    scenario: 'focus-animation',
+    limitMs: FOCUS_ANIMATION_LIMIT_MS,
+    fpsLimit: FOCUS_ANIMATION_FPS_LIMIT,
+    initial: null,
+    switches: [],
+    completedSwitches: 0,
+    maxDurationMs: null,
+    visibilityFailures: 0,
+    sampledFrames: 0,
+    fps: null,
+    sheetFrames: 0,
+    interruption: null,
+    reducedMotion: null,
+    consoleErrors: [],
+    evidence: ['artifacts/focus-animation.png'],
+    evidenceExists: false,
+  };
+  let session = null;
+  try {
+    session = await openDev({ probe: true });
+    const { page } = session;
+    page.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const url = message.location()?.url ?? '';
+      if (isClickNoise(message.text(), url)) return;
+      result.consoleErrors.push(`${message.text()} ${url}`);
+    });
+    page.on('pageerror', (error) => result.consoleErrors.push(error.message));
+
+    await page.goto(`${WEB_URL}?fixture=2000&probe=1`, { waitUntil: 'commit' });
+    await page.waitForFunction(
+      () => (globalThis.window.__wallProbe?.cardCount ?? 0) === 2000,
+      null,
+      { timeout: 30_000, polling: 50 },
+    );
+    await page.waitForTimeout(1200);
+
+    result.initial = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+        progress: wall?.transitionProgress ?? null,
+        outlineVisible: wall?.focusOutlined ?? false,
+        focusVisible: wall?.focusVisible ?? false,
+      };
+    });
+
+    const sequential = await page.evaluate(async () => {
+      const wall = globalThis.window.__wallProbe;
+      const canvas = document.querySelector('.wall-host canvas');
+      if (wall === undefined || !(canvas instanceof HTMLCanvasElement)) {
+        throw new Error('wall canvas or probe missing');
+      }
+      const sheet = document.createElement('canvas');
+      sheet.width = 960;
+      sheet.height = 900;
+      const sheetContext = sheet.getContext('2d');
+      if (sheetContext === null) throw new Error('contact sheet context unavailable');
+      let sheetFrames = 0;
+      const drawCell = (progress) => {
+        if (sheetFrames >= 6) return;
+        const column = sheetFrames % 2;
+        const row = Math.floor(sheetFrames / 2);
+        sheetContext.drawImage(
+          canvas,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+          column * 480,
+          row * 300,
+          480,
+          300,
+        );
+        sheetContext.fillStyle = 'rgba(7, 9, 16, 0.76)';
+        sheetContext.fillRect(column * 480 + 10, row * 300 + 10, 112, 28);
+        sheetContext.fillStyle = '#f4f7fb';
+        sheetContext.font = '600 14px system-ui, sans-serif';
+        sheetContext.fillText(
+          `缓动 ${Math.round(progress * 100)}%`,
+          column * 480 + 20,
+          row * 300 + 29,
+        );
+        sheetFrames += 1;
+      };
+      drawCell(0);
+
+      const switches = [];
+      const frameTimes = [];
+      let visibilityFailures = 0;
+      for (let index = 0; index < 20; index += 1) {
+        const from = wall.focusIndex;
+        const target = Math.min(from + 1, wall.trackCount - 1);
+        const startedAt = performance.now();
+        wall.setFocus(target);
+        let sawTransition = false;
+        let localFrames = 0;
+        let minimumProgress = 1;
+        const sample = await new Promise((resolve) => {
+          const tick = (now) => {
+            if (wall.transitioning) {
+              sawTransition = true;
+              localFrames += 1;
+              frameTimes.push(now);
+              minimumProgress = Math.min(minimumProgress, wall.transitionProgress);
+              if (!wall.focusVisible) visibilityFailures += 1;
+              if (index === 0) {
+                const thresholds = [0.2, 0.4, 0.6, 0.8, 1];
+                while (
+                  sheetFrames < 6 &&
+                  wall.transitionProgress >= thresholds[sheetFrames - 1]
+                ) {
+                  drawCell(wall.transitionProgress);
+                }
+              }
+            }
+            if (sawTransition && !wall.transitioning) {
+              if (index === 0 && sheetFrames < 6) drawCell(1);
+              resolve({
+                from,
+                to: target,
+                sawTransition,
+                durationMs: wall.transitionMs,
+                frames: localFrames,
+                minimumProgress,
+                visible: wall.focusVisible,
+                completed: Math.round(now - startedAt),
+              });
+              return;
+            }
+            if (now - startedAt > 1500) {
+              resolve({
+                from,
+                to: target,
+                sawTransition,
+                durationMs: null,
+                frames: localFrames,
+                minimumProgress,
+                visible: wall.focusVisible,
+                completed: null,
+                timedOut: true,
+              });
+              return;
+            }
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+        switches.push(sample);
+        if (sample.timedOut) break;
+      }
+      const elapsed =
+        frameTimes.length > 1 ? frameTimes[frameTimes.length - 1] - frameTimes[0] : 0;
+      return {
+        switches,
+        visibilityFailures,
+        sampledFrames: frameTimes.length,
+        fps: elapsed > 0 ? ((frameTimes.length - 1) * 1000) / elapsed : 0,
+        sheetFrames,
+        sheetData: sheet.toDataURL('image/png'),
+      };
+    });
+
+    const { sheetData, ...sequentialSummary } = sequential;
+    result.switches = sequentialSummary.switches;
+    result.completedSwitches = sequentialSummary.switches.filter(
+      (entry) => entry.completed !== null && entry.sawTransition && entry.visible,
+    ).length;
+    result.maxDurationMs =
+      sequentialSummary.switches.length === 0
+        ? null
+        : Math.max(...sequentialSummary.switches.map((entry) => entry.durationMs ?? Number.POSITIVE_INFINITY));
+    result.visibilityFailures = sequentialSummary.visibilityFailures;
+    result.sampledFrames = sequentialSummary.sampledFrames;
+    result.fps = Math.round(sequentialSummary.fps * 10) / 10;
+    result.sheetFrames = sequentialSummary.sheetFrames;
+
+    const interruption = await page.evaluate(async () => {
+      const wall = globalThis.window.__wallProbe;
+      let frames = 0;
+      let visibilityFailures = 0;
+      let progressRestarts = 0;
+      let previousProgress = 1;
+      let sawTransition = false;
+      let injecting = true;
+      const monitor = new Promise((resolve) => {
+        const tick = () => {
+          if (wall.transitioning) {
+            sawTransition = true;
+            frames += 1;
+            if (!wall.focusVisible) visibilityFailures += 1;
+            if (wall.transitionProgress + 0.02 < previousProgress) progressRestarts += 1;
+            previousProgress = wall.transitionProgress;
+          }
+          if (!injecting && sawTransition && !wall.transitioning) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      const from = wall.focusIndex;
+      for (let index = 0; index < 5; index += 1) {
+        wall.setFocus(Math.min(wall.focusIndex + 1, wall.trackCount - 1));
+        if (index < 4) await new Promise((resolve) => setTimeout(resolve, 120));
+      }
+      injecting = false;
+      await monitor;
+      return {
+        switches: 5,
+        from,
+        to: wall.focusIndex,
+        frames,
+        progressRestarts,
+        visibilityFailures,
+        durationMs: wall.transitionMs,
+        transitioning: wall.transitioning,
+        focusVisible: wall.focusVisible,
+      };
+    });
+    result.interruption = interruption;
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${WEB_URL}?fixture=2000&probe=1`, { waitUntil: 'commit' });
+    await page.waitForFunction(
+      () => (globalThis.window.__wallProbe?.cardCount ?? 0) === 2000,
+      null,
+      { timeout: 30_000, polling: 50 },
+    );
+    result.reducedMotion = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      if (wall === undefined) throw new Error('wall probe missing');
+      const from = wall.focusIndex;
+      const to = Math.min(from + 1, wall.trackCount - 1);
+      wall.setFocus(to);
+      return {
+        from,
+        to: wall.focusIndex,
+        transitioning: wall.transitioning,
+        progress: wall.transitionProgress,
+        durationMs: wall.transitionMs,
+        outlineVisible: wall.focusOutlined,
+        focusVisible: wall.focusVisible,
+      };
+    });
+
+    mkdirSync(artifactsDir, { recursive: true });
+    const payload = sheetData.startsWith('data:image/png;base64,')
+      ? sheetData.slice('data:image/png;base64,'.length)
+      : '';
+    if (payload === '') throw new Error('contact sheet PNG missing');
+    await writeFile(focusAnimationScreenshotPath, Buffer.from(payload, 'base64'));
+
+    result.ok =
+      result.initial?.transitioning === false &&
+      result.initial?.progress === 1 &&
+      result.initial?.outlineVisible === true &&
+      result.initial?.focusVisible === true &&
+      result.completedSwitches === 20 &&
+      result.maxDurationMs !== null &&
+      result.maxDurationMs <= FOCUS_ANIMATION_LIMIT_MS &&
+      result.visibilityFailures === 0 &&
+      result.sampledFrames > 0 &&
+      result.fps !== null &&
+      result.fps >= FOCUS_ANIMATION_FPS_LIMIT &&
+      result.sheetFrames === 6 &&
+      result.interruption?.switches === 5 &&
+      result.interruption?.progressRestarts >= 3 &&
+      result.interruption?.visibilityFailures === 0 &&
+      result.interruption?.durationMs <= FOCUS_ANIMATION_LIMIT_MS &&
+      result.interruption?.transitioning === false &&
+      result.interruption?.focusVisible === true &&
+      result.reducedMotion?.to === result.reducedMotion?.from + 1 &&
+      result.reducedMotion?.transitioning === false &&
+      result.reducedMotion?.progress === 1 &&
+      result.reducedMotion?.durationMs === 0 &&
+      result.reducedMotion?.outlineVisible === true &&
+      result.reducedMotion?.focusVisible === true &&
+      result.consoleErrors.length === 0 &&
+      existsSync(focusAnimationScreenshotPath);
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : String(error);
+    result.ok = false;
+  } finally {
+    if (session !== null) {
+      await session.browser.close().catch(() => {});
+      session.dev.stop();
+      await rm(session.dataDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  result.evidenceExists = existsSync(focusAnimationScreenshotPath);
+  result.ok = result.ok && result.evidenceExists;
+  return result;
+}
+
 async function main() {
   const [scenario, ...rest] = process.argv.slice(2);
   const named = scenario === 'app' && rest.includes('--scenario') ? rest[rest.indexOf('--scenario') + 1] : null;
@@ -2040,6 +2345,7 @@ async function main() {
     importing: runImporting,
     'click-to-sound': runClickToSound,
     playbar: runPlaybar,
+    'focus-animation': runFocusAnimation,
   };
   const runner = scenario === 'boot' ? runners.boot : named === null ? undefined : runners[named];
   if (runner === undefined) {

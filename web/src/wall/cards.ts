@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import type { WallLayout, WallPose } from './layout.ts';
 import type { CoverAtlas } from './texture.ts';
-import { FOCUS_ADVANCE, FOCUS_SCALE } from './focus.ts';
+import {
+  focusAdvanceAt,
+  focusHeightOffsetAt,
+  focusScaleAt,
+} from './transition.ts';
+import type { FocusWeights } from './transition.ts';
 import {
   BRIGHTNESS_GLSL,
   BRIGHTNESS_UNIFORM_DECL,
@@ -88,7 +93,7 @@ export interface WallCards {
     opacity: Float32Array;
     commit: () => void;
   };
-  setFocus: (index: number | null) => void;
+  setFocusWeights: (weights: FocusWeights, focusAngle: number) => void;
   outlineVisible: () => boolean;
   dispose: () => void;
 }
@@ -196,32 +201,64 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   if (cards.instanceColor !== null) cards.instanceColor.needsUpdate = true;
   if (notes.instanceColor !== null) notes.instanceColor.needsUpdate = true;
 
-  const outline = createFocusOutline(layout.cardWidth, layout.cardHeight);
+  const outlines = Array.from({ length: 4 }, () =>
+    createFocusOutline(layout.cardWidth, layout.cardHeight),
+  );
   const group = new THREE.Group();
   group.add(cards);
   group.add(covers);
   group.add(notes);
-  group.add(outline.mesh);
+  for (const outline of outlines) group.add(outline.mesh);
 
-  let focusIndex: number | null = null;
-  function setMatrixAt(index: number, scale: number, distance: number): void {
+  let weights = new Map<number, number>();
+  function setWeightAt(index: number, weight: number): void {
     const pose = layout.poses[index];
-    cards.setMatrixAt(index, instanceMatrix(pose, distance, 0, scale));
-    covers.setMatrixAt(index, instanceMatrix(pose, distance + COVER_DEPTH * scale, 0, scale));
-    notes.setMatrixAt(index, instanceMatrix(pose, distance + NOTE_DEPTH * scale, 0, scale));
+    if (pose === undefined) return;
+    const scale = focusScaleAt(weight);
+    const advance = focusAdvanceAt(weight);
+    const heightOffset = focusHeightOffsetAt(pose.y, weight);
+    cards.setMatrixAt(index, instanceMatrix(pose, advance, heightOffset, scale));
+    covers.setMatrixAt(
+      index,
+      instanceMatrix(pose, advance + COVER_DEPTH * scale, heightOffset, scale),
+    );
+    notes.setMatrixAt(
+      index,
+      instanceMatrix(pose, advance + NOTE_DEPTH * scale, heightOffset, scale),
+    );
   }
-  function setFocus(index: number | null): void {
-    if (focusIndex !== null && focusIndex !== index) setMatrixAt(focusIndex, 1, 0);
-    focusIndex = index;
-    if (index === null) {
-      outline.setVisible(false);
-    } else {
-      const pose = layout.poses[index];
-      setMatrixAt(index, FOCUS_SCALE, FOCUS_ADVANCE);
-      outline.setFocusPose(pose, FOCUS_SCALE);
-      outline.setVisible(true);
-      brightness.uFocusAngle.value = pose.angle;
+
+  function setFocusWeights(nextWeights: FocusWeights, focusAngle: number): void {
+    const changed = new Set<number>([...weights.keys(), ...nextWeights.keys()]);
+    for (const index of changed) {
+      const next = nextWeights.get(index) ?? 0;
+      if ((weights.get(index) ?? 0) !== next) setWeightAt(index, next);
     }
+    weights = new Map([...nextWeights].filter(([, value]) => value >= 0.0001));
+    const active = [...weights].sort((a, b) => b[1] - a[1]).slice(0, outlines.length);
+    for (let index = 0; index < outlines.length; index += 1) {
+      const outline = outlines[index];
+      const entry = active[index];
+      if (entry === undefined) {
+        outline.setVisible(false);
+        continue;
+      }
+      const [poseIndex, weight] = entry;
+      const pose = layout.poses[poseIndex];
+      if (pose === undefined) {
+        outline.setVisible(false);
+        continue;
+      }
+      outline.setFocusPose(
+        pose,
+        focusScaleAt(weight),
+        focusAdvanceAt(weight),
+        focusHeightOffsetAt(pose.y, weight),
+      );
+      outline.setOpacity(weight);
+      outline.setVisible(true);
+    }
+    brightness.uFocusAngle.value = focusAngle;
     cards.instanceMatrix.needsUpdate = true;
     covers.instanceMatrix.needsUpdate = true;
     notes.instanceMatrix.needsUpdate = true;
@@ -240,8 +277,8 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
         coverOpacityAttribute.needsUpdate = true;
       },
     },
-    setFocus,
-    outlineVisible: () => outline.mesh.visible,
+    setFocusWeights,
+    outlineVisible: () => outlines.some((outline) => outline.mesh.visible),
     dispose() {
       geometry.dispose();
       material.dispose();
@@ -250,7 +287,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       noteGeometry.dispose();
       noteMaterial.dispose();
       texture.dispose();
-      outline.dispose();
+      for (const outline of outlines) outline.dispose();
     },
   };
 }

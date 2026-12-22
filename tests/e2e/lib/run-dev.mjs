@@ -5,8 +5,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { URL, fileURLToPath } from 'node:url';
 
 export const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
-export const WEB_URL = 'http://127.0.0.1:5173/';
-export const HEALTH_URL = 'http://127.0.0.1:8787/api/health';
+const webPort = Number(process.env.MFR_WEB_PORT ?? 5173);
+const serverPort = Number(process.env.MFR_SERVER_PORT ?? 8787);
+export const WEB_URL = `http://127.0.0.1:${webPort}/`;
+export const HEALTH_URL = `http://127.0.0.1:${serverPort}/api/health`;
 export const READY_TIMEOUT_MS = 30_000;
 
 const killed = new WeakSet();

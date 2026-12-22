@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
+const webPort = Number(process.env.MFR_WEB_PORT ?? 5173);
+const serverPort = Number(process.env.MFR_SERVER_PORT ?? 8787);
 
 export default defineConfig({
   root: 'web',
@@ -12,8 +14,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '127.0.0.1',
-    port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8787' },
+    port: webPort,
+    proxy: { '/api': `http://127.0.0.1:${serverPort}` },
   },
   build: { outDir: '../dist', emptyOutDir: true },
   test: {

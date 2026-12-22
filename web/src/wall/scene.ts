@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createCards } from './cards.ts';
+import { COVER_DEPTH, createCards } from './cards.ts';
 import type { WallCards } from './cards.ts';
 import { minimumWallColumns } from './fill.ts';
 import { focusAngleOf } from './focus.ts';
@@ -11,6 +11,17 @@ import { pickInstance } from './pick.ts';
 import type { WallPick } from './pick.ts';
 import { coverSourceUrl, createCoverAtlas } from './texture.ts';
 import type { CoverAtlas } from './texture.ts';
+import {
+  FOCUS_TRANSITION_MS,
+  focusAdvanceAt,
+  focusAngleAt,
+  focusHeightOffsetAt,
+  focusScaleAt,
+  focusTransitionProgress,
+  settleFocusWeights,
+  shortestAngleDelta,
+} from './transition.ts';
+import type { FocusWeights } from './transition.ts';
 
 export const FOCUS_CHANGE_EVENT = 'wall:focuschange';
 
@@ -42,6 +53,10 @@ export interface WallProbe {
   focusArtist: string;
   focusAngle: number;
   focusOutlined: boolean;
+  transitioning: boolean;
+  transitionProgress: number;
+  transitionMs: number;
+  focusVisible: boolean;
   setAngle: (degrees: number) => void;
   setTracks: (tracks: readonly WallTrack[]) => void;
   dispose: () => void;
@@ -173,6 +188,27 @@ export function mountWall(
   let lastAtlasFlushAt = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let focusWeights: FocusWeights = new Map();
+  let focusBrightnessAngle = 0;
+  let focusTransition: {
+    startedAt: number;
+    durationMs: number;
+    fromWeights: FocusWeights;
+    fromRotation: number;
+    toRotation: number;
+    fromFocusAngle: number;
+    toFocusAngle: number;
+    targetIndex: number | null;
+  } | null = null;
+  const focusGroupMatrix = new THREE.Matrix4();
+  const focusLocalMatrix = new THREE.Matrix4();
+  const focusWorldMatrix = new THREE.Matrix4();
+  const focusPosition = new THREE.Vector3();
+  const focusQuaternion = new THREE.Quaternion();
+  const focusScale = new THREE.Vector3();
+  const focusCorner = new THREE.Vector3();
+  const focusEuler = new THREE.Euler();
 
   function countPlaceholders(): number {
     let count = 0;
@@ -275,28 +311,118 @@ export function mountWall(
       camera,
       rotationY: cards.group.rotation.y,
       focusIndex,
+      focusWeights,
+      focusAngle: focusBrightnessAngle,
     });
   }
 
-  function setFocusAt(index: number, turn = true): void {
+  function isFocusVisible(
+    poseIndex: number,
+    weight: number,
+    rotationY: number,
+  ): boolean {
+    const pose = layout.poses[poseIndex];
+    if (pose === undefined) return false;
+    const scale = focusScaleAt(weight);
+    const advance = focusAdvanceAt(weight);
+    const depth = advance + COVER_DEPTH * scale;
+    focusPosition.set(
+      pose.x - Math.sin(pose.angle) * depth,
+      pose.y + focusHeightOffsetAt(pose.y, weight),
+      pose.z + Math.cos(pose.angle) * depth,
+    );
+    focusEuler.set(0, pose.rotationY, 0);
+    focusQuaternion.setFromEuler(focusEuler);
+    focusScale.set(scale, scale, scale);
+    focusLocalMatrix.compose(focusPosition, focusQuaternion, focusScale);
+    focusGroupMatrix.makeRotationY(rotationY);
+    focusWorldMatrix.multiplyMatrices(focusGroupMatrix, focusLocalMatrix);
+    for (const [unitX, unitY] of [
+      [-0.5, 0.5],
+      [0.5, 0.5],
+      [0.5, -0.5],
+      [-0.5, -0.5],
+    ]) {
+      focusCorner
+        .set(unitX * layout.cardWidth, unitY * layout.cardHeight, 0)
+        .applyMatrix4(focusWorldMatrix)
+        .project(camera);
+      if (
+        focusCorner.z < -1 ||
+        focusCorner.z > 1 ||
+        Math.abs(focusCorner.x) > 1 ||
+        Math.abs(focusCorner.y) > 1
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function applyFocusGeometry(weights: FocusWeights, brightnessAngle: number): void {
+    focusWeights = weights;
+    focusBrightnessAngle = brightnessAngle;
+    cards.setFocusWeights(weights, brightnessAngle);
+    probe.focusOutlined = cards.outlineVisible();
+    let dominantIndex: number | null = null;
+    let dominantWeight = 0;
+    for (const [index, weight] of weights) {
+      if (weight > dominantWeight) {
+        dominantIndex = index;
+        dominantWeight = weight;
+      }
+    }
+    probe.focusVisible =
+      dominantIndex !== null &&
+      isFocusVisible(dominantIndex, dominantWeight, cards.group.rotation.y);
+  }
+
+  function setFocusAt(index: number, turn = true, animate = turn): void {
     const hasTracks = trackCount > 0;
     const next = hasTracks ? Math.max(0, Math.min(maxFocusIndex, index)) : 0;
-    focusIndex = next;
+    const previous = focusIndex;
     const pose = layout.poses[next];
-    if (hasTracks && pose !== undefined && !pose.fill && pose.track !== null) {
-      cards.setFocus(next);
+    const valid = hasTracks && pose !== undefined && !pose.fill && pose.track !== null;
+    if (animate && next === previous && focusTransition !== null) return;
+
+    if (animate && valid && next !== previous && !reducedMotion) {
+      const now = performance.now();
+      const fromRotation = cards.group.rotation.y;
+      const toRotation = turn
+        ? fromRotation + shortestAngleDelta(fromRotation, focusAngleOf(pose))
+        : fromRotation;
+      focusIndex = next;
+      focusTransition = {
+        startedAt: now,
+        durationMs: FOCUS_TRANSITION_MS,
+        fromWeights: new Map(focusWeights),
+        fromRotation,
+        toRotation,
+        fromFocusAngle: focusBrightnessAngle,
+        toFocusAngle: pose.angle,
+        targetIndex: next,
+      };
+      probe.transitioning = true;
+      probe.transitionProgress = 0;
+      probe.transitionMs = 0;
     } else {
-      cards.setFocus(null);
+      focusIndex = next;
+      focusTransition = null;
+      if (turn && valid) cards.group.rotation.y = focusAngleOf(pose);
+      const weights: FocusWeights = valid ? new Map([[next, 1]]) : new Map();
+      applyFocusGeometry(weights, valid ? pose.angle : cards.group.rotation.y);
+      probe.transitioning = false;
+      probe.transitionProgress = 1;
     }
-    if (turn && hasTracks && pose !== undefined) {
-      cards.group.rotation.y = focusAngleOf(pose);
-      applyRotationToUi(cards.group.rotation.y);
+
+    if (focusTransition !== null) {
+      applyFocusGeometry(focusWeights, focusBrightnessAngle);
     }
+    applyRotationToUi(cards.group.rotation.y);
     probe.focusIndex = next;
     probe.focusTitle = hasTracks ? (pose?.track?.title ?? '') : '';
     probe.focusArtist = hasTracks ? (pose?.track?.artist ?? '') : '';
     probe.focusAngle = pose?.angle ?? 0;
-    probe.focusOutlined = cards.outlineVisible();
     updateLabels();
     window.dispatchEvent(
       new CustomEvent<FocusInfo>(FOCUS_CHANGE_EVENT, {
@@ -305,12 +431,61 @@ export function mountWall(
     );
   }
 
+  function advanceFocusTransition(now: number): boolean {
+    if (focusTransition === null) return false;
+    const elapsed = Math.max(0, now - focusTransition.startedAt);
+    const progress = focusTransitionProgress(elapsed, focusTransition.durationMs);
+    const nextWeights = settleFocusWeights(
+      focusTransition.fromWeights,
+      focusTransition.targetIndex,
+      progress,
+    );
+    const rotation = focusAngleAt(
+      focusTransition.fromRotation,
+      focusTransition.toRotation,
+      progress,
+    );
+    cards.group.rotation.y = rotation;
+    const brightnessAngle = focusAngleAt(
+      focusTransition.fromFocusAngle,
+      focusTransition.toFocusAngle,
+      progress,
+    );
+    applyFocusGeometry(nextWeights, brightnessAngle);
+    applyRotationToUi(rotation);
+    probe.transitionProgress = progress;
+    updateLabels();
+
+    if (elapsed >= focusTransition.durationMs) {
+      const completed = focusTransition;
+      const finalWeights: FocusWeights =
+        completed.targetIndex === null
+          ? new Map()
+          : new Map([[completed.targetIndex, 1]]);
+      cards.group.rotation.y = completed.toRotation;
+      applyFocusGeometry(finalWeights, completed.toFocusAngle);
+      applyRotationToUi(completed.toRotation);
+      probe.transitioning = false;
+      probe.transitionProgress = 1;
+      probe.transitionMs = Math.round(elapsed);
+      focusTransition = null;
+      updateLabels();
+    }
+    return true;
+  }
+
   function rebuildTracks(nextTracks: readonly WallTrack[], initial: boolean): void {
     if (disposed) return;
     const startedAt = initial ? mountStartedAt : performance.now();
     const preservedRotation = hasWall ? cards.group.rotation.y : 0;
     const previousFocus = focusIndex;
     const previousRippleTime = probe.rippleTime;
+    focusTransition = null;
+    focusWeights = new Map();
+    focusBrightnessAngle = preservedRotation;
+    probe.transitioning = false;
+    probe.transitionProgress = 1;
+    probe.transitionMs = 0;
 
     generation += 1;
     for (const image of pendingImages) {
@@ -388,6 +563,10 @@ export function mountWall(
     focusArtist: '',
     focusAngle: 0,
     focusOutlined: false,
+    transitioning: false,
+    transitionProgress: 1,
+    transitionMs: 0,
+    focusVisible: false,
     setAngle(degrees: number) {
       const radians = (degrees * Math.PI) / 180;
       cards.group.rotation.y = radians;
@@ -475,6 +654,7 @@ export function mountWall(
     cards.ripple.time.value += deltaMs / 1000;
     lastFrameAt = now;
     probe.rippleTime = cards.ripple.time.value;
+    advanceFocusTransition(now);
     let opacityChanged = false;
     for (const index of loaded) {
       if (atlas.uvScale[index * 2] === 0) continue;
