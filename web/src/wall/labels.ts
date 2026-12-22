@@ -1,8 +1,14 @@
 import * as THREE from 'three';
-import { brightnessForDistance, FOCUS_ADVANCE, FOCUS_SCALE } from './focus.ts';
+import { brightnessForDistance } from './focus.ts';
 import type { WallLayout, WallPose, WallTrack } from './layout.ts';
 import { viewAngleFromRotation, wrapAngle } from './load-queue.ts';
 import { COVER_DEPTH } from './cards.ts';
+import {
+  focusAdvanceAt,
+  focusHeightOffsetAt,
+  focusScaleAt,
+} from './transition.ts';
+import type { FocusWeights } from './transition.ts';
 
 const MAX_LABELS = 80;
 const LABEL_SIZE = 256;
@@ -21,6 +27,8 @@ export interface WallLabelFrame {
   camera: THREE.PerspectiveCamera;
   rotationY: number;
   focusIndex: number;
+  focusWeights?: FocusWeights;
+  focusAngle?: number;
 }
 
 export interface WallLabels {
@@ -47,6 +55,7 @@ interface Candidate {
   viewDistance: number;
   opacity: number;
   focused: boolean;
+  weight: number;
 }
 
 function createLabelElement(): LabelElements {
@@ -176,7 +185,7 @@ export function createWallLabels(container: HTMLElement): WallLabels {
 
   function update(frame: WallLabelFrame): number {
     if (disposed) return 0;
-    const { layout, camera, rotationY, focusIndex } = frame;
+    const { layout, camera, rotationY, focusIndex, focusWeights, focusAngle: requestedFocusAngle } = frame;
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     if (width <= 0 || height <= 0) return 0;
@@ -186,20 +195,43 @@ export function createWallLabels(container: HTMLElement): WallLabels {
     const cosRotation = Math.cos(rotationY);
     const sinRotation = Math.sin(rotationY);
     const viewAngle = viewAngleFromRotation(rotationY);
-    const focusPose = layout.poses[focusIndex];
-    const focusAngle = focusPose?.angle ?? 0;
+    const weightFor = (index: number): number =>
+      focusWeights === undefined
+        ? index === focusIndex
+          ? 1
+          : 0
+        : Math.max(0, focusWeights.get(index) ?? 0);
+    let anchorIndex: number | null = null;
+    let anchorWeight = 0;
+    if (focusWeights === undefined) {
+      anchorIndex = focusIndex;
+      anchorWeight = 1;
+    } else {
+      for (const [index, weight] of focusWeights) {
+        if (weight > anchorWeight) {
+          anchorIndex = index;
+          anchorWeight = weight;
+        }
+      }
+      if (anchorIndex === null) {
+        anchorIndex = focusIndex;
+        anchorWeight = weightFor(focusIndex);
+      }
+    }
+    const focusPose = layout.poses[anchorIndex];
+    const focusAngle = requestedFocusAngle ?? focusPose?.angle ?? 0;
     const fadeDistance = layout.angularStep * 6;
     const candidates: Candidate[] = [];
 
-    function quadFor(pose: WallPose, focused: boolean): [Point, Point, Point, Point] | null {
-      const poseScale = focused ? FOCUS_SCALE : 1;
-      const poseDistance = focused ? FOCUS_ADVANCE : 0;
+    function quadFor(pose: WallPose, weight: number): [Point, Point, Point, Point] | null {
+      const poseScale = focusScaleAt(weight);
+      const poseDistance = focusAdvanceAt(weight);
       const frontDist = poseDistance + COVER_DEPTH * poseScale;
       const poseSin = Math.sin(pose.angle);
       const poseCos = Math.cos(pose.angle);
       const localX = pose.x - poseSin * frontDist;
       const localZ = pose.z + poseCos * frontDist;
-      position.set(localX, pose.y, localZ);
+      position.set(localX, pose.y + focusHeightOffsetAt(pose.y, weight), localZ);
       euler.set(0, pose.rotationY, 0);
       quaternion.setFromEuler(euler);
       scale.set(poseScale, poseScale, poseScale);
@@ -225,17 +257,21 @@ export function createWallLabels(container: HTMLElement): WallLabels {
     }
 
     const focusQuad =
-      focusPose !== undefined && !focusPose.fill && focusPose.track !== null
-        ? quadFor(focusPose, true)
+      focusPose !== undefined &&
+      !focusPose.fill &&
+      focusPose.track !== null &&
+      anchorWeight > 0.0001
+        ? quadFor(focusPose, anchorWeight)
         : null;
 
     for (const pose of layout.poses) {
       if (pose.fill || pose.track === null) continue;
       const viewDistance = Math.abs(wrapAngle(pose.angle - viewAngle));
       if (viewDistance > Math.PI / 2 + 0.05) continue;
-      const focused = pose.index === focusIndex;
-      const poseScale = focused ? FOCUS_SCALE : 1;
-      const poseDistance = focused ? FOCUS_ADVANCE : 0;
+      const weight = weightFor(pose.index);
+      const focused = weight > 0.0001;
+      const poseScale = focusScaleAt(weight);
+      const poseDistance = focusAdvanceAt(weight);
       const frontDist = poseDistance + COVER_DEPTH * poseScale;
       const poseSin = Math.sin(pose.angle);
       const poseCos = Math.cos(pose.angle);
@@ -245,7 +281,7 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       if (centerZ > camera.position.z + BEHIND_MARGIN) continue;
       center.set(
         cosRotation * localX + sinRotation * localZ,
-        pose.y,
+        pose.y + focusHeightOffsetAt(pose.y, weight),
         centerZ,
       );
       cameraSpace.copy(center).applyMatrix4(camera.matrixWorldInverse);
@@ -263,9 +299,9 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         continue;
       }
 
-      const corners = quadFor(pose, focused);
+      const corners = quadFor(pose, weight);
       if (corners === null) continue;
-      if (!focused && focusQuad !== null && quadsOverlap(corners, focusQuad)) continue;
+      if (pose.index !== anchorIndex && focusQuad !== null && quadsOverlap(corners, focusQuad)) continue;
 
       const averageEdge =
         (edgeLength(corners[0], corners[1]) +
@@ -283,6 +319,7 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         viewDistance,
         opacity: brightnessForDistance(focusDistance, { fadeDistance }),
         focused,
+        weight,
       });
     }
 
@@ -299,7 +336,7 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       if (item.artist.textContent !== track.artist) item.artist.textContent = track.artist;
       item.root.style.transform = matrix3dForQuad(points);
       item.root.style.opacity = String(candidate.opacity);
-      item.root.style.zIndex = candidate.focused ? '2' : '1';
+      item.root.style.zIndex = candidate.weight >= 0.5 ? '2' : '1';
       item.root.style.display = 'block';
     }
     for (let index = visibleCount; index < pool.length; index += 1) {

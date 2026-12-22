@@ -16,6 +16,7 @@ import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
 import type { CSSProperties } from 'react';
 import type { WallTrack } from './wall/layout.ts';
 import type { WallPick } from './wall/pick.ts';
+import { shouldFocusPlaybackTrack } from './wall/playback-focus.ts';
 import { mountWall } from './wall/scene.ts';
 import type { MountWallOptions, WallProbe } from './wall/scene.ts';
 import { PLAYBACK_STATE_EVENT, createPlaybackController, isPlaybackState } from './playback/controller.ts';
@@ -50,6 +51,7 @@ export function App() {
   const probeRef = useRef<WallProbe | null>(null);
   const appliedTracksRef = useRef<readonly WallTrack[] | null>(null);
   const lastPlaybackNoticeRef = useRef<string | null>(null);
+  const syncedPlaybackTrackRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearNotice = useCallback(() => {
@@ -106,11 +108,16 @@ export function App() {
         return;
       }
       setPlayingTrackId(detail.trackId);
-      if (detail.trackId === null) return;
+      if (detail.trackId === null) {
+        syncedPlaybackTrackRef.current = null;
+        return;
+      }
+      if (!shouldFocusPlaybackTrack(syncedPlaybackTrackRef.current, detail)) return;
       const probe = probeRef.current;
       if (probe === null) return;
       const index = visibleTracks.findIndex((track) => track.id === detail.trackId);
-      if (index < 0 || probe.focusIndex === index) return;
+      if (index < 0) return;
+      syncedPlaybackTrackRef.current = detail.trackId;
       probe.setFocus(index);
     };
     window.addEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);

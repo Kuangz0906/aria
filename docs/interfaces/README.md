@@ -7,3 +7,4 @@
 - [S40 取流与点播](stream-play.md)：`POST /api/tracks/:id/stream` 的应答与错误、地址缓存、前端取流与播放控制器。
 - [S41 播放条与队列](playbar-queue.md)：队列模型、播放控制器状态、底部播放条 DOM/交互与焦点联动。
 - [S46 播放模式、音质、预取与地址续取](playback-modes-quality.md)：三种模式、手动音质降级、内存地址缓存、末 5 秒预取与过期自动重取。
+- [S43 切歌动画与墙面漫游](focus-transition.md)：520ms 最短方向单次归位、顺序焦点交接、拖拽/滚轮/惯性漫游与验收。

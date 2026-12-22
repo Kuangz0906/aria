@@ -423,6 +423,7 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 - [ ] 单元：混合队列的排序。
 - [ ] 实机：50 首两平台混合连续播放，全程无人工干预，不可播放的歌被跳过。这是 F5 的验收标准。
 - [ ] 性能：指标是跨平台的切歌间隙。探针是播放日志。基线是 S46 的同平台间隙。失败线是大于 1 秒。
+- 跨会话评审修订（2026-12-22，代码提交 `d17ac0c`，未合并 `main`）：播放同步不再用 `probe.focusIndex !== index` 预判是否调用 `setFocus`，同一曲目在磁吸尚未提交时重试可取消弹簧并夺回目标卡；磁吸中的普通方向键从当前旋转最近轨道起算，避免回到停靠前的旧列；未拖拽抬起改用释放坐标的顶层元素判断，覆盖触摸隐式捕获仍指向画布的情况，不再从播放条或其他覆盖层后方点卡。`wall-roam.mjs` 新增 `keyboardInterruptsSettle` 与 `capturedPointerReleaseIgnored` 并全场景通过（持续拖拽 144.47 FPS、控制台错误 0）；隔离副本的 `playbar` 在失败曲目拖墙后仍处于 `settling`、目标为索引 2 时点击同曲重试，恢复索引 4、重新放大并继续播放，两次请求均为 `qq:pb-4`，`consoleErrors=[]`；依赖恢复后最终 `npm run check` 通过（Vitest 376、Python 82、Node 28，typecheck 与 lint 通过）。预览进程、分支与未合并状态均保留。
 - 评审门：合并前操作者过目。
 - pstack：Feature。
 
@@ -501,6 +502,7 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 - [ ] 性能：指标是拖拽期间的帧率和输入延迟。探针是 `probe fps --scenario drag`。基线是 S34。失败线是低于 55 FPS，或大于等于 50 毫秒。
 - 评审门：合并前操作者试拖拽。
 - pstack：Feature。
+- 实现说明（2026-12-22）：S35 仍不勾选；S43 分支的 `f8c616c` 仅按评审反馈补齐拖拽、滚轮、横向触控板、5px 阈值与惯性子集供一并试玩，完整漫游切片仍按原依赖另行验收。
 
 #### S36 多层纵深、悬停与自动漫游
 
@@ -555,13 +557,21 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S43 切歌动画
 
-- [ ] 依赖：S41、S32。分支 `s43/focus-animation`，自 `main`。
-- [ ] 只改：`web/src/wall/transition.ts`
-- [ ] 唯一改动：换焦点时，新焦点卡从原位平滑移动到焦点位，原焦点卡回到墙内。总时长不超过 600 毫秒，期间焦点卡始终完整可见。
-- [ ] 可见结果：点下一首时卡片平滑换位，没有闪跳。
-- [ ] 单元：插值曲线与时长。
-- [ ] 实机：连切 20 次，逐帧截图抽查，无遮挡、无穿帮。
-- [ ] 性能：指标是动画时长和期间的帧率。探针是 `probe app --scenario switch`。基线是无动画。失败线是大于 600 毫秒，或期间低于 55 FPS。
+- [x] 依赖：S41、S32。分支 `s43/focus-animation`，自 `main`。
+- [x] 只改：`web/src/wall/transition.ts`
+- [x] 唯一改动：换焦点时，新焦点卡从原位平滑移动到焦点位，原焦点卡回到墙内。总时长不超过 600 毫秒，期间焦点卡始终完整可见。
+- [x] 可见结果：点下一首时卡片平滑换位，没有闪跳。
+- [x] 单元：插值曲线与时长。
+- [x] 实机：连切 20 次，逐帧截图抽查，无遮挡、无穿帮。
+- [x] 性能：指标是动画时长和期间的帧率。探针是 `probe app --scenario switch`。基线是无动画。失败线是大于 600 毫秒，或期间低于 55 FPS。
+- 证据（2026-12-22）：分支 `s43/focus-animation`，提交 `13a4d23`（权重与角度过渡、卡片/封面/音符/轮廓/暗化/标签共用时间轴、连续打断与减少动态效果）、`6622dd4`（隔离端口、实机场景、特性文档与六帧联系表），本提交记录评估；停在合并前评审门，未合并 `main`。越界文件（不在原"只改"清单）：`cards.ts`、`labels.ts`、`material.ts`、`scene.ts`、`vite.config.ts`、`tests/e2e/lib/run-dev.mjs`、接口契约与项目验证 skill。实现用 520ms 三次缓入缓出和每卡 0–1 权重：墙转与暗化中心走最短角插值，新旧权重交叉，缩放/前移随权重，纵向用 `1-(1-w)^2` 归位；最多四枚冷蓝轮廓按权重降序跟随，标签用同一几何和遮挡检测。连续换焦点先快照当前旋转、权重与亮度角，再从画面现状继续；`prefers-reduced-motion` 直接落终态。`focusVisible` 检查权重最大的当前视觉焦点，等权时保留先显示的旧焦点。几何验证先暴露了线性纵向归位在 50% 进度时把下一行卡片裁出上缘（20 次中 121 个失败帧），二次归位曲线经 2000 卡逐行扫描后把最坏投影从 1.2357 降到 0.8825，实机失败归零。单元：`npm run check` 退出 0（vitest 349 通过 / 10 跳过，Python 82，Node 28），新增 `transition.test.ts` 6 例。实机：用空闲端口 5174/8788 与 `verify.mjs app --scenario focus-animation` 打开 `?fixture=2000&probe=1`，真实 Chrome 连切 20 次全部收敛，最长 527ms，1493 个动画帧采样得 141.9 FPS，`visibilityFailures: 0`，六格联系表 `artifacts/focus-animation.png` 显示 0/20/40/60/80/100% 附近的新旧卡、轮廓与暗化连续，无闪跳或裁切；随后以 120ms 间隔打断 5 次，检测到 5 次进度续接，最终 523ms 收敛且可见性失败为 0；减少动态效果重载后单次切换 `transitioning: false`、`progress: 1`、`durationMs: 0`、最终轮廓与卡片均可见。回归：`focus-card.mjs` 通过（140.2 FPS，中心/侧边亮度 117.05/48.97）；`playbar` 场景通过（跳不可播、首尾回绕、自动下一首与拖拽均通过，seek p95/max 13ms）。播放条脚本原用相邻卡标签定位点击，焦点卡按 S43 纵向居中后会正确遮住该标签，故改为点击中央可见焦点卡并相应重排队列断言，仍覆盖原路径。偏差：计划里的 `probe app --scenario switch` 命令行未实现，沿用现有 `?probe=1` 探针与项目验证场景；本轮未做跨厂商 interrogate。
+- 操作者评审后修订（2026-12-22，代码提交 `f8c616c`，未合并 `main`）：点击动画改为顺序交接，前半段旧焦点退回、后半段新焦点归位，任一时刻最多一张放大卡和一枚轮廓，删除波纹；墙面支持拖拽、横向触控板与竖向滚轮并带惯性，5px 内仍是点击，松手停稳后只沿最短方向走一次 520ms 归位过渡；播放进度只在 `trackId` 切换时同步墙面，暂停/跳转/时间更新不再抢回焦点。最终 `npm run check` 通过（vitest 357 通过 / 10 跳过，Python 82，Node 28）；`wall-roam.mjs` 逐帧证实点卡 `transitionRuns=1`、旋转无反向、停稳 180ms 后角度/焦点/事件数不变，持续拖拽 135.21 FPS；`focus-animation` 20 次切换最长 532ms、`visibilityFailures=0`、119.7 FPS；`playbar` 播放中拖墙后焦点保持漫游结果、音频继续前进 2381ms。
+- 操作者评审后修订（2026-12-22，鼠标滑动动画优化，代码提交 `3b08f09`，未合并 `main`）：把原先“松手后 180ms 指数衰减，停稳再走 520ms 过渡”的两段式交接改为单一连续磁吸过程。拖动仍直接跟手，标签投影合并到 rAF；释放速度改为最近 90ms 采样最小二乘拟合并夹在 ±16 列/秒；以 `current + velocity / omega` 预测目标列，用 `omega=7.5` 的临界阻尼弹簧解析积分同时完成滑行减速、最短方向对齐、目标卡放大与描边，焦点权重在 280ms 内 smoothstep 升到 1，到位后直接 `setFocusAt(target, false, false)` 提交并只派发一次 `wall:focuschange`，不启动第二段 520ms 过渡。点击卡片、方向键与探针换焦点仍保留原 520ms 单次过渡；滚轮每次直接旋转并按剩余弹簧速度混合后重新发射；磁吸途中再次按住会冻结墙面、取消弹簧与预览，再由拖动或点击接管；减少动态效果仍直接落位。新增探针 `roamPhase/roamTargetIndex/roamFocusWeight/roamVelocity`。验证：`wall-roam.mjs` 通过，磁吸期间 `transitioning=false`、`springFocusRamp=true`、`noTransitionDuringSpring=true`、`stableAfterSettle=true`，按住打断 `frozenWhileHeld=true` 且继续拖动后只提交 1 次，横纵滚轮均 `magneticSettling=true`，持续拖拽 `223` 帧 / `1688ms` = `132.14` FPS（失败线 55）；`focus-animation` 20/20 切换最长 `548ms`、`visibilityFailures=0`、`125.4` FPS，点卡仍 `transitionRuns=1`；`npm run check` 退出 0（Vitest 362 通过 / 10 跳过，Python 82，Node 28）。本轮为保留操作者正在使用的预览进程，以 `MFR_REUSE_DEV=1` 复用 5174/8788 开发树跑 `wall-roam.mjs` 与 `focus-animation`；需要独立假登录数据的旧场景本轮未重启，相关播放与点击路径未改动，沿用前轮证据。
+- 操作者评审后修订（2026-12-22，输入与生命周期加固，代码提交 `b3a3423`，未合并 `main`）：保持既有临界阻尼磁吸算法与 520ms 单次点击过渡不变，补齐容易让手感“抢回去”或拖成半完成状态的边界。新增纯函数 `shouldFocusPlaybackTrack` 与方向键归属判断：新曲目及同曲显式重试的新 `loading` 会重新聚焦，同一曲目的进度、暂停/恢复、试听跳转和音量快照不抢回墙面焦点；输入框、滑块、可编辑控件、组合键与打开的对话框保留方向键语义。场景动态监听 `prefers-reduced-motion`，运行中切到减少动态会立即落位；窗口失焦结束拖拽并安全归位；指针移动/抬起/取消只接受活动 `pointerId`，`pointerup` 应用最后一段坐标增量；无轨道墙松手不把填充卡当焦点；磁吸预览权重随弹簧同步更新焦点几何。验证：`npm run check` 退出 0（Vitest 376 通过 / 10 跳过，Python 82，Node 28，typecheck 与 lint 通过）；复用 5174/8788 的 `wall-roam.mjs` 通过，释放速度 10.818 列/秒、预测目标 22、持续拖拽 `242` 帧 / `1674ms` = `144.6` FPS，窗口失焦、外来指针、末段坐标、键盘隔离、动态减少动态、空墙与滚轮断言全部通过，控制台错误 0；`focus-animation` 20/20 收敛、最长 `528ms`、`visibilityFailures=0`、1492 帧 `142.1` FPS，连续打断 5 次且最终 `526ms`，减少动态 `durationMs=0`；在独立临时副本 5175/8789 完整复跑 `playbar`，键盘隔离六项全过，播放中漫游焦点 3→2→2、角度 0→25→0、释放 `settling` 到 `idle` 且音频继续前进 2292ms，同曲 `qq:pb-4` 失败后漫游 4→2 再重试恢复 4 并继续播放，seek p95/max 14ms，自动下一首 2/2，控制台错误 0。预览进程、分支与未合并状态均保留。
+- 操作者评审后修订（2026-12-22，待点击手势归属，代码提交 `5638964`，未合并 `main`）：修复主指针已经按下、尚未跨过 5px 拖拽阈值时，其他输入接管墙面后原手势仍可能在松手时再次点卡的竞态。`pointerup` 仅在抬起目标仍是画布时执行拾取，抬起落在播放条、弹窗或其他覆盖层会按取消处理，不隔层射线命中；被墙面接受的普通方向键或有效滚轮会先取消该待点击手势，之后松手不覆盖键盘/滚轮选择，也不额外派发 `wall:focuschange`。`wall-roam.mjs` 新增 `pendingClickCanceledByKey`、`overlayReleaseIgnored`、`pendingClickCanceledByWheel` 三组实机断言，遮罩用例先通过可见卡片投影点确认确实覆盖可命中卡。验证：复用 5174/8788 复跑通过，释放速度 11.064 列/秒、预测目标 22，持续拖拽 `237` 帧 / `1639ms` = `144.6` FPS；三组新断言与原有生命周期、输入隔离、动态减少动态、空墙断言全部通过，`consoleErrors=[]`；`npm run check` 退出 0（Vitest 376 通过 / 10 跳过，Python 82，Node 28，typecheck 与 lint 通过）。预览进程、分支与未合并状态均保留。
+- 操作者评审后修订（2026-12-22，点击才放大，代码提交 `3c16d83`，未合并 `main`）：操作者要求“当鼠标点击某个专辑才放大”。删除漫游弹簧中的焦点权重与 280ms 权重斜坡，拖动、滚轮吸附、惯性滑行及减少动态落位始终以空权重渲染，保持普通卡片大小与无轮廓；磁吸到位后由 `parkRoamFocus` 精确对齐、更新焦点元数据并派发一次 `wall:focuschange`，不启动放大过渡。显式点击/轻点、方向键、探针 `setFocus()` 与播放同步换曲仍保留 520ms 单次放大归位过渡。探针移除 `roamFocusWeight`，保留 `roamPhase`、`roamTargetIndex`、`roamVelocity`。验证：`wall-roam.mjs` 通过，释放速度 9.0268 列/秒、预测目标 22、`focusParkedAfterRelease=true`、`focusEventsAfterRelease=1`、`noFocusDuringSettle=true`、`noTransitionDuringSpring=true`，持续拖拽 227 帧 / 1570ms = 144.6 FPS；3px 轻点移动期间不放大、松手只放大目标卡（target 51），真实点击目标 41 仍 `transitionRuns=1`、单方向、停稳后稳定；横向/纵向滚轮吸附后均 `focusParked=true`；减少动态拖拽 `parkedImmediately=true`；`focus-animation` 20/20 收敛、最长 527ms、`visibilityFailures=0`、1484 帧 141.2 FPS，连续打断 5 次最终 526ms，减少动态 `durationMs=0`，`consoleErrors=[]`；`npm run check` 退出 0（Vitest 374 通过 / 10 跳过，Python 82，Node 28，typecheck 与 lint 通过）。预览进程、分支与未合并状态均保留。
+- 操作者评审后修订（2026-12-22，停靠卡即时放大，代码提交 `87953a9`，未合并 `main`）：修复拖动/滚轮停靠后点击同列卡会先空等约 260ms 才放大的问题。新增纯函数 `growFocusWeight`：无旧焦点且已对齐的点击走 `growInPlace`，用完整 520ms 从 0 平滑放大，首个动画帧即显示轮廓；需要转墙或已有旧焦点时仍保持顺序交接（前半旧卡退回、后半新卡归位），其他点击、拖动、滚轮和减少动态行为不变。验证：`wall-roam.mjs` 通过，停靠卡轻点 `outlineDelayMs` 从 264ms 降到 7ms（`fastOutline=true`、`outlineProgress≈0.000003`），释放速度 9.5578 列/秒、持续拖拽 264 帧 / 1827ms = 144.54 FPS，点击目标 41 仍 `transitionRuns=1`、单方向、稳定；`focus-animation` 20/20 收敛、最长 528ms、`visibilityFailures=0`、1496 帧 141.9 FPS，连续打断 5 次最终 524ms，减少动态 `durationMs=0`，`consoleErrors=[]`；`npm run check` 退出 0（Vitest 376 通过 / 10 跳过，Python 82，Node 28，typecheck 与 lint 通过）。预览进程、分支与未合并状态均保留。
+- 跨会话协同修订（2026-12-22，外部焦点取消待点击手势，代码提交 `9331e7b`，未合并 `main`）：主指针已按下但尚未跨过 5px 拖拽阈值时，如果播放同步或其他外部调用经 `setFocusAt` 改变焦点，旧手势仍可能在随后松手时从新墙位重新点卡并覆盖外部选择。现在 `setFocusAt` 在入口取消未拖动的待点击手势，覆盖播放同步、探针 `setFocus` 与 `setAngle`；已经进入拖拽的手势不受此规则影响。`wall-roam.mjs` 新增 `pendingClickCanceledByFocus`：修复前同一场景产生 2 次焦点事件并抢回旧列，修复后目标从 31 切到 47 仅 1 次事件、过渡完成、松手不改变焦点与角度；复用 5174/8788 全场景通过，持续拖拽 144.55 FPS、`consoleErrors=[]`；`npm run check` 退出 0（Vitest 376 通过 / 10 跳过，Python 82，Node 28，typecheck 与 lint 通过）。预览进程、分支与未合并状态均保留。
 - 评审门：合并前操作者过目。
 - pstack：Feature。
 

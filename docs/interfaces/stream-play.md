@@ -182,7 +182,7 @@ export function pickInstance(layout: WallLayout, instanceId: number | null | und
 ### 墙面点选与接线（`web/src/wall/scene.ts`、`web/src/wall/cards.ts`、`web/src/App.tsx`、`web/src/app.css`，修改）
 
 - `mountWall(container, initialTracks, options?: { onPick?: (pick: WallPick) => void })`。
-- `pointerdown` 射线命中卡片时，除原有水波外：用 `pickInstance(layout, hit.instanceId)` 判定；`kind === 'track'` 时立即 `setFocusAt(index)`（墙转到该卡、焦点描边、`FOCUS_CHANGE_EVENT` 与 `focusIndex` 更新同步发生），再调用 `options.onPick?.(pick)`；`fill`/`missing` 不触发 `onPick`。
+- 主指针按下只记录起点；位移不足 5px 并在同一画布抬起时，才在 `pointerup` 位置射线拾取。用 `pickInstance(layout, hit.instanceId)` 判定；`kind === 'track'` 时调用 `setFocusAt(index)`（目标焦点与 `FOCUS_CHANGE_EVENT` 立即更新，墙面最多沿最短方向旋转一次并在 520ms 内归位），再调用 `options.onPick?.(pick)`；`fill`/`missing` 不触发 `onPick`。跨越 5px 的拖拽只转墙，不拾取、不播放；点击不再触发墙面波纹。
 - 不可播放的曲目卡置灰：`cards.ts` 中 `!track.playable` 的卡底色改为无彩度深灰，封面层在 shader 中去饱和并压暗（新增实例属性），使整张卡呈灰暗状态；可播放卡保持原有平台色调。
 - `App.tsx` 创建一个 `PlaybackController` 并传给 `mountWall` 的 `onPick`：
   - `kind === 'track'` 且 `track.playable` → 调 `controller.play(track.id)`（走 `POST /api/tracks/:id/stream` 与 `<audio>`）。
