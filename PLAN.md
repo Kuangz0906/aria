@@ -423,6 +423,7 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 - [ ] 单元：混合队列的排序。
 - [ ] 实机：50 首两平台混合连续播放，全程无人工干预，不可播放的歌被跳过。这是 F5 的验收标准。
 - [ ] 性能：指标是跨平台的切歌间隙。探针是播放日志。基线是 S46 的同平台间隙。失败线是大于 1 秒。
+- 操作者评审后修订（2026-12-22，点击才放大，代码提交 `3c16d83`，未合并 `main`）：操作者要求“当鼠标点击某个专辑才放大”。删除漫游弹簧中的焦点权重与 280ms 权重斜坡，拖动、滚轮吸附、惯性滑行及减少动态落位始终以空权重渲染，保持普通卡片大小与无轮廓；磁吸到位后由 `parkRoamFocus` 精确对齐、更新焦点元数据并派发一次 `wall:focuschange`，不启动放大过渡。显式点击/轻点、方向键、探针 `setFocus()` 与播放同步换曲仍保留 520ms 单次放大归位过渡。探针移除 `roamFocusWeight`，保留 `roamPhase`、`roamTargetIndex`、`roamVelocity`。验证：`wall-roam.mjs` 通过，释放速度 9.0268 列/秒、预测目标 22、`focusParkedAfterRelease=true`、`focusEventsAfterRelease=1`、`noFocusDuringSettle=true`、`noTransitionDuringSpring=true`，持续拖拽 227 帧 / 1570ms = 144.6 FPS；3px 轻点移动期间不放大、松手只放大目标卡（target 51），真实点击目标 41 仍 `transitionRuns=1`、单方向、停稳后稳定；横向/纵向滚轮吸附后均 `focusParked=true`；减少动态拖拽 `parkedImmediately=true`；`focus-animation` 20/20 收敛、最长 527ms、`visibilityFailures=0`、1484 帧 141.2 FPS，连续打断 5 次最终 526ms，减少动态 `durationMs=0`，`consoleErrors=[]`；`npm run check` 退出 0（Vitest 374 通过 / 10 跳过，Python 82，Node 28，typecheck 与 lint 通过）。预览进程、分支与未合并状态均保留。
 - 评审门：合并前操作者过目。
 - pstack：Feature。
 

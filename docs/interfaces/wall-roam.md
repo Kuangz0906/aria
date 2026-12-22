@@ -1,8 +1,8 @@
 # 专辑墙漫游（S43 评审追加）
 
-实现契约（2026-12-22，磁吸手感修订）。在 `s43/focus-animation` 评审反馈“鼠标能滑动专辑墙、点击特效要简单并只旋转一次归位”下补齐 S35 的拖拽、滚轮与惯性漫游，同时保持 S43 的 520ms 单次点击归位过渡。
+实现契约（2026-12-22，点击才放大修订）。在 `s43/focus-animation` 评审反馈“鼠标能滑动专辑墙、点击特效要简单并只旋转一次归位”下补齐 S35 的拖拽、滚轮与惯性漫游，同时保持 S43 的 520ms 单次点击归位过渡。
 
-本轮把上一版“松手先用 180ms 指数衰减滑行，停稳后再启动 520ms 焦点过渡”的两段式交接，改为单一连续的磁吸过程：拖动直接跟手；松手或滚轮结束后，由一个预测目标列的临界阻尼弹簧同时完成滑行、减速、目标卡放大、描边和精确归位，停稳时只提交一次焦点，不再启动第二次过渡。实现思路参考 Flickity / Swiper 一类轮播库的惯性加吸附模型。
+本轮把上一版“松手先用 180ms 指数衰减滑行，停稳后再启动 520ms 焦点过渡”的两段式交接，改为单一连续的磁吸过程：拖动直接跟手；松手或滚轮结束后，由一个预测目标列的临界阻尼弹簧完成滑行、减速和精确归位，停稳时只停靠焦点（更新元数据并派发一次事件）而不放大卡片。只有显式点击、方向键等焦点动作才触发 520ms 单次放大描边归位过渡。实现思路参考 Flickity / Swiper 一类轮播库的惯性加吸附模型。
 
 ## 纯函数（`web/src/wall/roam.ts`）
 
@@ -14,9 +14,6 @@ export const ROAM_MAX_COLUMNS_PER_SECOND = 16;
 export const ROAM_SPRING_OMEGA = 7.5;
 export const ROAM_SPRING_STOP_COLUMNS = 0.004;
 export const ROAM_SPRING_STOP_COLUMNS_PER_SECOND = 0.05;
-export const ROAM_FOCUS_START_COLUMNS = 0.55;
-export const ROAM_FOCUS_START_COLUMNS_PER_SECOND = 0.9;
-export const ROAM_FOCUS_RAMP_MS = 280;
 
 export function dragExceededThreshold(dx: number, dy: number): boolean;
 export function roamRadiansPerPixel(angularStep: number, viewportWidth: number): number;
@@ -44,7 +41,6 @@ export function stepRoamSpring(
   dtSeconds: number,
   omega?: number,
 ): { deltaColumns: number; velocity: number; settled: boolean };
-export function roamFocusWeight(elapsedMs: number, durationMs?: number): number;
 ```
 
 - 指针位移用 `hypot(dx, dy) >= 5` 判定拖拽；`< 5px` 仍是点击。判定为拖拽后不调用 `onPick`。
@@ -54,19 +50,19 @@ export function roamFocusWeight(elapsedMs: number, durationMs?: number): number;
 - 滚轮速度按 `0.5 * previous + 0.5 * instant` 混合，`instant` 用与上一滚轮事件的间隔（4–100ms，首次按 32ms）计算，并夹在 ±16 列/秒。连续滚轮事件到达时，`previous` 取当前弹簧的剩余速度；新事件打断旧弹簧，带着混合后的速度重新发射。
 - 磁吸目标用临界阻尼响应的一阶估计预测：`predicted = current + velocity / omega`，再在真实轨道列中选离预测角最近的列（先比角距再比 `|y|`，5 行时优先中间行）。目标旋转角取当前位置到该列的最短角差，使松手后的滑行方向与用户甩动方向一致。
 - 弹簧以目标列为零点，`offsetColumns = (rotation - targetRotation) / angularStep`、`velocity` 为列/秒。临界阻尼解析解为 `x(t) = (x0 + (v0 + ωx0)t) e^(-ωt)`、`v(t) = (v0 - ω(v0 + ωx0)t) e^(-ωt)`，`ω = 7.5`。每帧按真实 `dt` 一步积分，结果与把同一时长拆成不同帧率累加一致；临界阻尼最多只会有一次极小过冲，不会来回振荡。`|offset| <= 0.004` 列且 `|velocity| <= 0.05` 列/秒时吸附到精确目标。
-- 焦点交接在同一个弹簧内完成：当 `|offset| <= 0.55` 列或 `|velocity| <= 0.9` 列/秒时开始 280ms 的 smoothstep 权重斜坡，`roamFocusWeight` 连续从 0 升到 1。若旋转先到位而权重尚未满，墙面会短暂停在精确目标角并继续放大描边，直到两个条件都完成才提交。
+- 弹簧只负责漫游运动与停靠：`stepRoamSpring` 推进列偏移与速度，不包含任何焦点权重或放大计算。
 
 ## 输入与焦点交接（`web/src/wall/scene.ts`）
 
-- `pointerdown`（主指针、左键）记录起点、时间与采样，不立即拾取。若此时正在磁吸归位，会先冻结当前位置、取消弹簧和目标预览、清空放大卡与轮廓，再由新手势决定是继续拖动还是点击；不会让旧惯性抢走控制。`pointermove` 未跨过 5px 时不改变场景；跨过阈值后 `setPointerCapture`、光标切到 `grabbing`、调用 `beginRoam()` 清空焦点权重与轮廓，再从起点累计位移旋转墙面。旋转与探针角度在指针事件中立即更新，带动画的 DOM 标签投影用一个 `labelsDirty` 标记合并到下一次 rAF，高回报率鼠标不会按事件重复重投影。`pointermove/up/cancel` 只接受活动主指针的 `pointerId`，另一根手指或另一支笔抬起不会结束当前拖拽，也不能按它的位置触发点卡。`pointerup` 先把最后一个坐标相对 `lastX` 的位移应用到墙面，再拟合释放速度并启动磁吸弹簧；未拖拽时只有抬起目标仍是画布才走 `pickCardAt`（命中轨道则 `setFocusAt(index)` 并调用 `onPick`）。若同一指针按下后不足 5px 却把抬起交给播放条、弹窗或其他覆盖层，手势按取消处理，不会隔层射线拾取。拖拽后的 `pointerup` 不拾取、不播放。`pointercancel` 或鼠标键中途丢失以 0 速度启动同一弹簧归位；窗口失焦会结束活动手势并把漫游安全落到最近列，不把后台任务留成半完成状态。`pointermove/up/cancel` 监听挂在 `window` 上，保证拖出画布或窗口仍能结束手势。
+- `pointerdown`（主指针、左键）记录起点、时间与采样，不立即拾取。若此时正在磁吸归位，会先冻结当前位置、取消弹簧、清空放大卡与轮廓，再由新手势决定是继续拖动还是点击；不会让旧惯性抢走控制。`pointermove` 未跨过 5px 时不改变场景；跨过阈值后 `setPointerCapture`、光标切到 `grabbing`、调用 `beginRoam()` 清空焦点权重与轮廓，再从起点累计位移旋转墙面。旋转与探针角度在指针事件中立即更新，带动画的 DOM 标签投影用一个 `labelsDirty` 标记合并到下一次 rAF，高回报率鼠标不会按事件重复重投影。`pointermove/up/cancel` 只接受活动主指针的 `pointerId`，另一根手指或另一支笔抬起不会结束当前拖拽，也不能按它的位置触发点卡。`pointerup` 先把最后一个坐标相对 `lastX` 的位移应用到墙面，再拟合释放速度并启动磁吸弹簧；未拖拽时只有抬起目标仍是画布才走 `pickCardAt`（命中轨道则 `setFocusAt(index)` 并调用 `onPick`）。若同一指针按下后不足 5px 却把抬起交给播放条、弹窗或其他覆盖层，手势按取消处理，不会隔层射线拾取。拖拽后的 `pointerup` 不拾取、不播放。`pointercancel` 或鼠标键中途丢失以 0 速度启动同一弹簧归位；窗口失焦会结束活动手势并把漫游安全停靠到最近列，不把后台任务留成半完成状态。`pointermove/up/cancel` 监听挂在 `window` 上，保证拖出画布或窗口仍能结束手势。
 - `wheel` 监听在 `.wall-host canvas` 上并使用 `{ passive: false }`；有效滚轮先 `preventDefault`。若焦点卡正在显示则先清空焦点并取消进行中的 520ms 过渡，再按增量直接旋转；动画模式下立即以混合速度启动磁吸弹簧，后续滚轮事件继续到来时会打断当前弹簧并重新发射。滚轮归位途中不再额外维持旧的 120ms 静默等待或指数衰减阶段。若主指针已经按下但还没跨过拖拽阈值，有效滚轮会取消这个待点击手势；滚轮完成后再松手不会按新墙位重新点卡或多派发一次焦点事件。
 - 拖动或滚轮旋转期间，`focusOutlined=false`、`focusVisible=true`（无主导卡），亮度中心 `uFocusAngle` 始终等于当前墙面旋转角；标签在 rAF 中每帧重投影一次。旧的放大卡和轮廓立即退回墙内，任一时刻不会出现移动中的旧焦点卡或第二枚轮廓。
-- 进入磁吸后，rAF 每帧用解析弹簧步更新 `group.rotation.y`；到焦点斜坡后把同一个 `targetIndex` 和权重 `w` 交给 `applyFocusGeometry`，因此目标卡在滑行途中就连续放大、前移、描边，而不是等墙停住后突然开始第二段动画。焦点尚未开始时保持空权重与当前旋转角作为亮度中心；斜坡期间亮度中心跟随当前旋转角，提交时精确对齐目标列。
-- 新增探针字段用于验证连续交接：`roamPhase` 为 `idle | drag | settling`，磁吸期间 `roamTargetIndex` 指向预测目标，`roamFocusWeight` 给出当前焦点权重，`roamVelocity` 给出弹簧剩余列/秒。弹簧期间 `transitioning` 始终为 `false`、`transitionProgress` 为 `1`，因为它们仅描述点击的 520ms 过渡；`focusIndex`、`focusTitle` 与 `wall:focuschange` 仍到真正提交时更新/派发一次。
-- 磁吸结束（弹簧到位且焦点权重为 1）时，把旋转归一化到 `[-π, π]`，以 `setFocusAt(targetIndex, false, false)` 直接落终态：精确对齐目标列、应用权重 1 的焦点几何、更新探针并派发一次 `wall:focuschange`。不会再次启动 520ms 过渡，也不会反向回转。
+- 进入磁吸后，rAF 每帧用解析弹簧步更新 `group.rotation.y`，并持续以空权重和当前旋转角调用 `applyFocusGeometry`：所有卡片保持普通大小、无轮廓，亮度中心跟随当前旋转角，滑行途中不会自动放大任何卡。
+- 探针字段用于验证磁吸过程：`roamPhase` 为 `idle | drag | settling`，磁吸期间 `roamTargetIndex` 指向预测目标，`roamVelocity` 给出弹簧剩余列/秒。弹簧期间 `transitioning` 始终为 `false`、`transitionProgress` 为 `1`，因为它们仅描述显式的 520ms 过渡；`focusIndex`、`focusTitle` 与 `wall:focuschange` 在停靠时更新/派发一次。
+- 磁吸结束（弹簧到位）时，把旋转归一化到 `[-π, π]` 并精确对齐目标列，再由 `parkRoamFocus(targetIndex)` 结束弹簧、清空焦点几何与轮廓、更新探针并派发一次 `wall:focuschange`。停靠后卡片保持普通大小、无轮廓，不会再次启动 520ms 过渡，也不会反向回转。
 - 点击卡片、方向键与探针 `setFocus()` 仍走原来的 S43 单次 520ms 过渡：`setFocusAt` 支持“同一索引但尚未归位”也启动过渡，仅当 `next === previous`、该卡权重已达 1 且旋转已精确对齐时才直接落终态。`setFocusAt`、`setAngle`、`rebuildTracks`、键盘方向键和销毁都会先 `stopRoamMotion()` 清空弹簧与探针磁吸字段；拖拽进行中方向键被忽略。在磁吸途中点击某张卡或按方向键，会从当前画面位置开始正常的 520ms 单次过渡。方向键只有未组合修饰键、未由控件先处理且没有打开的 `dialog`/`alertdialog` 时才归墙面所有；输入框、可编辑区、滑块、步进器、文本框、下拉框和列表框保留自己的方向键语义。被墙面接受的普通方向键如果遇到已经按下但未拖动的主指针，会取消该待点击手势，避免键盘换卡后再松手覆盖选择或二次派发焦点事件。
-- 减少动态效果（`prefers-reduced-motion: reduce`）：拖拽和滚轮仍按增量直接旋转，但松手/每次滚轮后不使用弹簧，立即选择最近列、精确对齐并显示焦点卡，单次手势仍只派发一次 `wall:focuschange`。场景监听系统偏好变化；过渡中途切到减少动态会立即落到目标，磁吸中途则停止弹簧并落到当前最近列，已有拖拽在下一次松手时直接落位。`setFocusAt` 在无动画模式下同样瞬间对齐并显示焦点卡。
-- 无轨道视图仍允许拖拽或滚轮旋转装饰墙，但松手后不会把填充卡当作焦点目标启动磁吸放大；弹簧立即结束并保持空权重、无轮廓。
+- 减少动态效果（`prefers-reduced-motion: reduce`）：拖拽和滚轮仍按增量直接旋转，但松手/每次滚轮后不使用弹簧，立即选择最近列、精确对齐并停靠焦点（更新元数据、派发一次 `wall:focuschange`），不放大卡片。场景监听系统偏好变化；点击过渡中途切到减少动态会立即落到放大终态，磁吸中途则停止弹簧并落到当前最近列、保持普通大小。无动画模式下的显式点击仍通过 `setFocusAt` 瞬间对齐并显示放大的焦点卡。
+- 无轨道视图仍允许拖拽或滚轮旋转装饰墙，但松手后不会把填充卡当作焦点目标启动磁吸；立即停靠并保持空权重、无轮廓。
 - `.wall-host canvas` 保持 `cursor: grab` 与 `touch-action: none`，拖拽时内联改为 `grabbing`，结束后恢复。`dispose()` 移除 `wheel` 与 `window` 上的指针监听并取消手势捕获。
 
 ## 播放同步（`web/src/App.tsx`）
@@ -76,8 +72,8 @@ export function roamFocusWeight(elapsedMs: number, durationMs?: number): number;
 
 ## 验证契约
 
-- 单元：`web/src/wall/roam.test.ts` 共 13 项，覆盖 5px 阈值与六列灵敏度、滚轮横纵/行页归一化、滚轮速度混合与上限、90ms 最小二乘释放速度（含不均匀采样不尖峰）、暂停/零位移归零、预测列、60/120/240Hz 解析弹簧一致性、收敛无持续振荡与精确落点、零/非法/极大 `dt` 防护、焦点权重 0→1 的连续单调性。`transition.test.ts` 维持顺序权重交接断言。
-- 实机：`wall-roam.mjs` 在真实 Chrome 的 2000 卡夹具上验证：600px 快速左拖（拖拽中焦点清空、0 次焦点事件、松手后继续前进；释放速度 11.064 列/秒、预测目标 22、`inertia=true`）、磁吸期间 `roamPhase=settling`、`transitioning=false`、`roamFocusWeight` 在仍有速度时经过中间值（`springFocusRamp=true`）、停稳后 `events=1`、`roamPhase=idle`，再等 180ms 角度/焦点/事件均不变；32 步持续拖拽最近一次 `237` 帧 / `1639ms` = `144.6` FPS（失败线 55 FPS）；3px 轻点保持原焦点与 1 次事件；真实点击另一张可见卡仍满足 `transitionRuns=1`、单一方向、`stableAfterSettle=true`；磁吸途中按住画布会冻结角度、清除预览、按住期间 0 次焦点事件，继续拖动松手后只提交 1 次；800px 横向与纵向滚轮都转动、带惯性并以 `magneticSettling=true` 归位一次，主指针按住但未拖动时滚轮或普通方向键会取消待点击手势且松手不再点卡，按下后不足 5px 却在覆盖层上松手也不会隔层命中；方向键被输入框、滑块、打开的对话框和组合键保留，普通方向键仍切卡；另一指针抬起不结束主拖拽，窗口失焦会立即安全归位，`pointerup` 独有的末段坐标会决定正确目标列；运行中切到减少动态会立即完成点击过渡或停止已有磁吸；无轨道墙松手不放大填充卡；减少动态重载下可直接拖拽但无弹簧、无惯性且焦点立即落位。输出 `artifacts/wall-roam-drag.png`（拖拽中：无放大卡、无轮廓）与 `artifacts/wall-roam.png`（归位后：一张放大卡、一枚轮廓）。
-- 回归：本轮复跑 `focus-animation`（20/20 次切换全部收敛，最长 528ms，`visibilityFailures=0`，1492 帧采样 142.1 FPS，连续打断 5 次且 5 次进度重启，最终 526ms，减少动态效果 `durationMs=0`）；`wall-roam.mjs` 全部生命周期与输入归属断言通过；两者控制台错误均为 0。`playbar` 在独立临时副本的 5175/8789 端口完整复跑：播放条音量、进度条与账号对话框的键盘隔离六项全为 true；播放中漫游焦点 3→2→2、角度 0→25→0、释放后 `settling` 到 `idle` 且 `roamTargetIndex=null`，音频继续前进 2292ms；同一曲目 `qq:pb-4` 失败后漫游 4→2，再由新 `loading` 重试恢复到 4 并继续播放（两次请求均为 `qq:pb-4`）；seek p95/max 均为 14ms，自动下一首 2/2，`consoleErrors=[]`。为保留操作者正在使用的 5174/8788 预览进程，`click-to-sound` 未重启，沿用上一轮证据。
-- 全量：`npm run check` 退出 0（Vitest 376 通过 / 10 跳过，Python 82，Node 28）。
+- 单元：`web/src/wall/roam.test.ts` 共 11 项，覆盖 5px 阈值与六列灵敏度、滚轮横纵/行页归一化、滚轮速度混合与上限、90ms 最小二乘释放速度（含不均匀采样不尖峰）、暂停/零位移归零、预测列、60/120/240Hz 解析弹簧一致性、收敛无持续振荡与精确落点、零/非法/极大 `dt` 防护。`transition.test.ts` 维持顺序权重交接断言。
+- 实机：`wall-roam.mjs` 在真实 Chrome 的 2000 卡夹具上验证：600px 快速左拖（拖拽中焦点清空、0 次焦点事件、松手后继续前进；释放速度 9.0268 列/秒、预测目标 22、`inertia=true`）、磁吸期间 `roamPhase=settling`、`transitioning=false`、`focusOutlined=false`，`focusParkedAfterRelease=true`、`noFocusDuringSettle=true`、`noTransitionDuringSpring=true`，停稳后 `focusEventsAfterRelease=1`、`roamPhase=idle`，再等 180ms 角度/焦点/事件均不变；32 步持续拖拽最近一次 `227` 帧 / `1570ms` = `144.6` FPS（失败线 55 FPS）；3px 轻点移动期间 `stayedUnfocusedDuringMove=true`，松手后只放大目标卡（`targetIndex=51`、`focusIndexMatchesTarget=true`、`focusOutlined=true`）；真实点击另一张可见卡（`targetIndex=41`）仍满足 `transitionRuns=1`、单一方向、`stableAfterSettle=true`；磁吸途中按住画布会冻结角度、清除轮廓、按住期间 0 次焦点事件，继续拖动松手后只停靠 1 次；800px 横向与纵向滚轮都转动、带惯性并以 `magneticSettling=true` 停靠一次，角度分别为 9→13→14 与 14→18→20，均 `focusParked=true`；主指针按住但未拖动时滚轮或普通方向键会取消待点击手势且松手不再点卡，按下后不足 5px 却在覆盖层上松手也不会隔层命中；方向键被输入框、滑块、打开的对话框和组合键保留，普通方向键仍切卡；另一指针抬起不结束主拖拽，窗口失焦会立即安全停靠，`pointerup` 独有的末段坐标会决定正确目标列；运行中切到减少动态会立即完成点击过渡或停止已有磁吸；无轨道墙松手不放大填充卡；减少动态重载下可直接拖拽但无弹簧、无惯性且 `parkedImmediately=true`。输出 `artifacts/wall-roam-drag.png`（拖拽中：无放大卡、无轮廓）、`artifacts/wall-roam.png`（滚轮停稳后：全部卡片保持普通大小、无轮廓）与 `artifacts/wall-roam-click.png`（点击后：目标卡放大并描边）。
+- 回归：本轮复跑 `focus-animation`（20/20 次切换全部收敛，最长 527ms，`visibilityFailures=0`，1484 帧采样 141.2 FPS，连续打断 5 次且 5 次进度重启，最终 526ms，减少动态效果 `durationMs=0`）；`wall-roam.mjs` 全部生命周期与输入归属断言通过；两者控制台错误均为 0。`playbar` 在独立临时副本的 5175/8789 端口完整复跑：播放条音量、进度条与账号对话框的键盘隔离六项全为 true；播放中漫游焦点 3→2→2、角度 0→25→0、释放后 `settling` 到 `idle` 且 `roamTargetIndex=null`，音频继续前进 2292ms；同一曲目 `qq:pb-4` 失败后漫游 4→2，再由新 `loading` 重试恢复到 4 并继续播放（两次请求均为 `qq:pb-4`）；seek p95/max 均为 14ms，自动下一首 2/2，`consoleErrors=[]`。为保留操作者正在使用的 5174/8788 预览进程，`click-to-sound` 未重启，沿用上一轮证据。
+- 全量：`npm run check` 退出 0（Vitest 374 通过 / 10 跳过，Python 82，Node 28）。
 - 在有预览进程占用 Vite 命令锁时，可用 `MFR_REUSE_DEV=1 MFR_WEB_PORT=5174 MFR_SERVER_PORT=8788` 让 `wall-roam.mjs` 与 `focus-animation` 复用该开发树；不设置时仍各自启动并清理自己的开发树。
