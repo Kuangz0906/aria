@@ -7,6 +7,7 @@ import {
   focusHeightOffsetAt,
   focusScaleAt,
   focusTransitionProgress,
+  growFocusWeight,
   settleFocusWeights,
   shortestAngleDelta,
 } from './transition.ts';
@@ -39,6 +40,25 @@ describe('focusTransitionProgress', () => {
 });
 
 describe('focus interpolation', () => {
+  it('grows a parked card across the full duration instead of waiting half a transition', () => {
+    expect(growFocusWeight(-20)).toBe(0);
+    expect(growFocusWeight(0)).toBe(0);
+    expect(growFocusWeight(260)).toBeCloseTo(0.5, 10);
+    expect(growFocusWeight(520)).toBe(1);
+    expect(growFocusWeight(999)).toBe(1);
+    expect(growFocusWeight(0, 0)).toBe(1);
+  });
+
+  it('keeps the direct growth weight monotonic and visible early', () => {
+    let previous = -1;
+    for (let elapsed = 0; elapsed <= FOCUS_TRANSITION_MS; elapsed += 20) {
+      const value = growFocusWeight(elapsed);
+      expect(value).toBeGreaterThanOrEqual(previous);
+      previous = value;
+    }
+    expect(growFocusWeight(16)).toBeGreaterThan(0.001);
+  });
+
   it('interpolates angle along the shortest wrap-around path', () => {
     expect(shortestAngleDelta(0.1, -0.1)).toBeCloseTo(-0.2, 10);
     expect(shortestAngleDelta(Math.PI * 1.9, Math.PI * 0.1)).toBeGreaterThan(0);

@@ -1,7 +1,7 @@
 import { FOCUS_ADVANCE, FOCUS_SCALE } from './focus.ts';
 
 export const FOCUS_TRANSITION_MS = 520;
-const WEIGHT_EPSILON = 0.0001;
+export const FOCUS_WEIGHT_EPSILON = 0.0001;
 const TWO_PI = Math.PI * 2;
 
 export type FocusWeights = ReadonlyMap<number, number>;
@@ -27,6 +27,14 @@ export function focusTransitionProgress(
     : 1 - Math.pow(-2 * progress + 2, 3) / 2;
 }
 
+export function growFocusWeight(
+  elapsedMs: number,
+  durationMs = FOCUS_TRANSITION_MS,
+): number {
+  if (durationMs <= 0) return elapsedMs >= 0 ? 1 : 0;
+  return smoothstep(clamp01(elapsedMs / durationMs));
+}
+
 export function shortestAngleDelta(from: number, to: number): number {
   const delta = (((to - from + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI - Math.PI;
   return delta === -Math.PI ? Math.PI : delta;
@@ -47,12 +55,12 @@ export function settleFocusWeights(
     const remaining = 1 - smoothstep(amount / 0.5);
     for (const [index, value] of from) {
       const weight = clamp01(value) * remaining;
-      if (weight >= WEIGHT_EPSILON) result.set(index, weight);
+      if (weight >= FOCUS_WEIGHT_EPSILON) result.set(index, weight);
     }
     return result;
   }
   const entered = smoothstep((amount - 0.5) / 0.5);
-  if (targetIndex !== null && entered >= WEIGHT_EPSILON) {
+  if (targetIndex !== null && entered >= FOCUS_WEIGHT_EPSILON) {
     result.set(targetIndex, entered);
   }
   return result;

@@ -27,11 +27,13 @@ import { coverSourceUrl, createCoverAtlas } from './texture.ts';
 import type { CoverAtlas } from './texture.ts';
 import {
   FOCUS_TRANSITION_MS,
+  FOCUS_WEIGHT_EPSILON,
   focusAdvanceAt,
   focusAngleAt,
   focusHeightOffsetAt,
   focusScaleAt,
   focusTransitionProgress,
+  growFocusWeight,
   settleFocusWeights,
   shortestAngleDelta,
 } from './transition.ts';
@@ -242,6 +244,7 @@ export function mountWall(
     fromFocusAngle: number;
     toFocusAngle: number;
     targetIndex: number | null;
+    growInPlace: boolean;
   } | null = null;
   const focusGroupMatrix = new THREE.Matrix4();
   const focusLocalMatrix = new THREE.Matrix4();
@@ -585,16 +588,19 @@ export function mountWall(
       const toRotation = turn
         ? fromRotation + shortestAngleDelta(fromRotation, focusAngleOf(pose))
         : fromRotation;
+      const fromWeights = new Map(focusWeights);
       focusIndex = next;
       focusTransition = {
         startedAt: now,
         durationMs: FOCUS_TRANSITION_MS,
-        fromWeights: new Map(focusWeights),
+        fromWeights,
         fromRotation,
         toRotation,
         fromFocusAngle: focusBrightnessAngle,
         toFocusAngle: pose.angle,
         targetIndex: next,
+        growInPlace:
+          turn && fromWeights.size === 0 && Math.abs(toRotation - fromRotation) < 0.0001,
       };
       probe.transitioning = true;
       probe.transitionProgress = 0;
@@ -629,11 +635,20 @@ export function mountWall(
     if (focusTransition === null) return false;
     const elapsed = Math.max(0, now - focusTransition.startedAt);
     const progress = focusTransitionProgress(elapsed, focusTransition.durationMs);
-    const nextWeights = settleFocusWeights(
-      focusTransition.fromWeights,
-      focusTransition.targetIndex,
-      progress,
-    );
+    let nextWeights: FocusWeights;
+    if (focusTransition.growInPlace && focusTransition.targetIndex !== null) {
+      const weight = growFocusWeight(elapsed, focusTransition.durationMs);
+      nextWeights =
+        weight >= FOCUS_WEIGHT_EPSILON
+          ? new Map([[focusTransition.targetIndex, weight]])
+          : new Map();
+    } else {
+      nextWeights = settleFocusWeights(
+        focusTransition.fromWeights,
+        focusTransition.targetIndex,
+        progress,
+      );
+    }
     const rotation = focusAngleAt(
       focusTransition.fromRotation,
       focusTransition.toRotation,

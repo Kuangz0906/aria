@@ -507,17 +507,49 @@ async function run() {
     await page.mouse.down();
     await page.mouse.move(tapTarget.x, tapTarget.y);
     const midTap = await readState(page);
+    await page.evaluate(() => {
+      const trace = { running: true, frames: [] };
+      globalThis.window.__roamTapTrace = trace;
+      const tick = (at) => {
+        if (!trace.running) return;
+        const wall = globalThis.window.__wallProbe;
+        trace.frames.push({
+          at,
+          outlined: wall?.focusOutlined ?? false,
+          transitioning: wall?.transitioning ?? false,
+          progress: wall?.transitionProgress ?? 0,
+        });
+        globalThis.window.requestAnimationFrame(tick);
+      };
+      globalThis.window.requestAnimationFrame(tick);
+    });
     await page.mouse.up();
     await waitForFocusSettle(page, beforeTap.events + 1);
     const afterTap = await readState(page);
+    const tapTrace = await page.evaluate(() => {
+      const trace = globalThis.window.__roamTapTrace;
+      trace.running = false;
+      return trace.frames;
+    });
+    const tapTransitionStart = tapTrace.find((frame) => frame.transitioning);
+    const tapFirstOutline = tapTrace.find((frame) => frame.outlined);
+    const outlineDelayMs =
+      tapTransitionStart !== undefined && tapFirstOutline !== undefined
+        ? Math.round(tapFirstOutline.at - tapTransitionStart.at)
+        : null;
+    const outlineProgress = tapFirstOutline?.progress ?? null;
     result.tap = {
       targetIndex: tapTarget.index,
+      parkedIndex: beforeTap.focusIndex,
       events: afterTap.events - beforeTap.events,
       stayedUnfocusedDuringMove:
         midTap.focusOutlined === false && midTap.transitioning === false,
       focusIndex: afterTap.focusIndex,
       focusIndexMatchesTarget: afterTap.focusIndex === tapTarget.index,
       focusOutlined: afterTap.focusOutlined,
+      outlineDelayMs,
+      outlineProgress,
+      fastOutline: outlineDelayMs !== null && outlineDelayMs <= 80,
       stayedIdle: midTap.roamPhase === 'idle' && afterTap.roamPhase === 'idle',
     };
 
@@ -1011,6 +1043,7 @@ async function run() {
       result.tap.stayedUnfocusedDuringMove &&
       result.tap.focusIndexMatchesTarget &&
       result.tap.focusOutlined &&
+      result.tap.fastOutline &&
       result.tap.stayedIdle &&
       result.cardClick.focusIndex === result.cardClick.targetIndex &&
       result.cardClick.events === 1 &&
