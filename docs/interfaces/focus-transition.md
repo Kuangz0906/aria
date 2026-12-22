@@ -55,6 +55,7 @@ export function alignFocusPose(
 - 有轨道的普通换焦点走 520ms 过渡；首次建墙、`setAngle` 重新选取最近卡片、无轨道视图与减少动态效果直接落终态。焦点元数据、信息条事件和播放同步仍在换焦点请求发生时立即更新，视觉几何随后连续运动。
 - `Window.__wallProbe` 增加 `transitioning`、`transitionProgress`（缓动后 0–1）、`transitionMs`（最近一次实际结束耗时）与 `focusVisible`（当前权重最大的视觉焦点卡四角投影均在视口内；等权时先显示的原焦点仍算当前焦点）。静态时 `transitioning=false`、`transitionProgress=1`、`focusVisible` 仍按当前变换计算。
 - 单帧循环在动画期间更新组旋转、对齐强度、实例权重、轮廓、暗化与标签，然后渲染；结束时把浮点残差精确收敛到目标，再记录实际耗时。
+- 动画经过的中间视角不触发封面加载；到达目标视角后再按最终视野补载，避免跨墙旋转时同时解码和上传多批封面而拖长过渡。
 
 ## 验证契约
 

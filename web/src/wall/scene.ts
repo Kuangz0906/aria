@@ -288,10 +288,10 @@ export function mountWall(
     }
   }
 
-  function applyRotationToUi(radians: number): void {
+  function applyRotationToUi(radians: number, loadCovers = true): void {
     const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
     probe.angle = degrees;
-    pumpIfAngleChanged();
+    if (loadCovers) pumpIfAngleChanged();
   }
 
   function nearestFocusIndex(angle: number): number {
@@ -484,7 +484,7 @@ export function mountWall(
       progress,
     );
     applyFocusGeometry(nextWeights, brightnessAngle, focusAlignment);
-    applyRotationToUi(rotation);
+    applyRotationToUi(rotation, false);
     probe.transitionProgress = progress;
     updateLabels();
 

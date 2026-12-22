@@ -2095,11 +2095,13 @@ async function runFocusAnimation() {
       wall.setFocus(target);
       let frames = 0;
       let visibilityFailures = 0;
+      const frameTimes = [];
       const startedAt = performance.now();
       await new Promise((resolve) => {
         const tick = (now) => {
           if (wall.transitioning) {
             frames += 1;
+            frameTimes.push(now);
             if (!wall.focusVisible) visibilityFailures += 1;
           }
           if (!wall.transitioning || now - startedAt > 1500) {
@@ -2110,6 +2112,8 @@ async function runFocusAnimation() {
         };
         requestAnimationFrame(tick);
       });
+      const elapsed =
+        frameTimes.length > 1 ? frameTimes[frameTimes.length - 1] - frameTimes[0] : 0;
       const rawJump = Math.abs(wall.focusAngle - fromAngle) % (Math.PI * 2);
       return {
         from,
@@ -2118,6 +2122,7 @@ async function runFocusAnimation() {
           (Math.min(rawJump, Math.PI * 2 - rawJump) * 180) / Math.PI,
         ),
         frames,
+        fps: elapsed > 0 ? Math.round((((frameTimes.length - 1) * 1000) / elapsed) * 10) / 10 : 0,
         visibilityFailures,
         durationMs: wall.transitionMs,
         transitioning: wall.transitioning,
@@ -2350,6 +2355,7 @@ async function runFocusAnimation() {
       result.jump?.target !== result.jump?.from &&
       result.jump?.angularJumpDegrees === 180 &&
       result.jump?.frames > 0 &&
+      result.jump?.fps >= FOCUS_ANIMATION_FPS_LIMIT &&
       result.jump?.visibilityFailures === 0 &&
       result.jump?.durationMs <= FOCUS_ANIMATION_LIMIT_MS &&
       result.jump?.transitioning === false &&
