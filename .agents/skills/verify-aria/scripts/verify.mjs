@@ -263,7 +263,10 @@ async function runQrShow() {
 
 async function openDev({ probe = false } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'mfr-playlist-'));
-  const dev = startDev({ env: { MFR_DATA_DIR: dataDir, MFR_DEV_FAKE_LOGIN: '1' } });
+  const dev =
+    process.env.MFR_REUSE_DEV === '1'
+      ? { child: null, stop() {} }
+      : startDev({ env: { MFR_DATA_DIR: dataDir, MFR_DEV_FAKE_LOGIN: '1' } });
   const deadline = Date.now() + READY_TIMEOUT_MS;
   const [webReady, healthReady] = await Promise.all([
     waitForHttp(WEB_URL, { deadline, child: dev.child }),

@@ -49,6 +49,10 @@ async function readState(page) {
       focusVisible: wall?.focusVisible ?? false,
       transitioning: wall?.transitioning ?? false,
       transitionProgress: wall?.transitionProgress ?? 0,
+      roamPhase: wall?.roamPhase ?? 'idle',
+      roamTargetIndex: wall?.roamTargetIndex ?? null,
+      roamFocusWeight: wall?.roamFocusWeight ?? 0,
+      roamVelocity: wall?.roamVelocity ?? 0,
       events: globalThis.window.__roamEvents?.length ?? 0,
     };
   });
@@ -85,6 +89,7 @@ async function waitForSettle(page, minEvents) {
         events >= expected &&
         wall?.transitioning === false &&
         wall?.transitionProgress === 1 &&
+        wall?.roamPhase === 'idle' &&
         wall?.focusOutlined === true &&
         wall?.focusVisible === true
       );
@@ -161,7 +166,8 @@ async function findClickableLabel(page, excludeIndex, minColumnGap) {
 
 async function run() {
   const dataDir = await mkdtemp(join(tmpdir(), 'mfr-wall-roam-'));
-  const dev = startDev({ env: { MFR_DATA_DIR: dataDir } });
+  const reuseDev = process.env.MFR_REUSE_DEV === '1';
+  const dev = reuseDev ? null : startDev({ env: { MFR_DATA_DIR: dataDir } });
   const result = {
     ok: false,
     scenario: 'wall-roam',
@@ -170,6 +176,7 @@ async function run() {
     sustainedDrag: null,
     tap: null,
     cardClick: null,
+    interrupt: null,
     wheelHorizontal: null,
     wheelVertical: null,
     reducedMotion: null,
@@ -182,8 +189,8 @@ async function run() {
   try {
     const deadline = Date.now() + READY_TIMEOUT_MS;
     const [webReady, healthReady] = await Promise.all([
-      waitForHttp(WEB_URL, { deadline, child: dev.child }),
-      waitForHttp(HEALTH_URL, { deadline, child: dev.child }),
+      waitForHttp(WEB_URL, { deadline, child: dev?.child }),
+      waitForHttp(HEALTH_URL, { deadline, child: dev?.child }),
     ]);
     if (webReady === null || healthReady === null) throw new Error('dev server did not become ready');
     mkdirSync(artifactsDir, { recursive: true });
@@ -203,6 +210,24 @@ async function run() {
 
     // A fast left drag turns the wall forward, clears focus while moving, and coasts after release.
     const beforeDrag = await readState(page);
+    await page.evaluate(() => {
+      const trace = { running: true, frames: [] };
+      globalThis.window.__roamFlingTrace = trace;
+      const tick = (at) => {
+        if (!trace.running) return;
+        const wall = globalThis.window.__wallProbe;
+        trace.frames.push({
+          at,
+          angle: wall?.angle ?? null,
+          phase: wall?.roamPhase ?? 'idle',
+          weight: wall?.roamFocusWeight ?? 0,
+          velocity: wall?.roamVelocity ?? 0,
+          transitioning: wall?.transitioning ?? false,
+        });
+        globalThis.window.requestAnimationFrame(tick);
+      };
+      globalThis.window.requestAnimationFrame(tick);
+    });
     await page.mouse.move(900, 400);
     await page.mouse.down();
     for (let step = 1; step <= 4; step += 1) {
@@ -219,6 +244,24 @@ async function run() {
     const coasting = await readState(page);
     await waitForSettle(page, beforeDrag.events + 1);
     const afterFling = await readState(page);
+    await page.waitForTimeout(180);
+    const afterFlingWait = await readState(page);
+    const flingTrace = await page.evaluate(() => {
+      const trace = globalThis.window.__roamFlingTrace;
+      trace.running = false;
+      const settling = trace.frames.filter((frame) => frame.phase === 'settling');
+      return {
+        settlingFrames: settling.length,
+        sawFocusRamp: settling.some((frame) => frame.weight > 0.05 && frame.weight < 0.95),
+        sawMovingFocusRamp: settling.some(
+          (frame) =>
+            frame.weight > 0.05 &&
+            frame.weight < 0.95 &&
+            Math.abs(frame.velocity) > 0.05,
+        ),
+        allTransitionsOff: settling.every((frame) => frame.transitioning === false),
+      };
+    });
     result.fling = {
       beforeAngle: beforeDrag.angle,
       duringAngle: duringDrag.angle,
@@ -233,6 +276,20 @@ async function run() {
       inertiaAfterRelease: afterFling.angle > release.angle,
       focusSettled: afterFling.focusOutlined && afterFling.focusVisible,
       focusEventsAfterRelease: afterFling.events - beforeDrag.events,
+      magneticSettling:
+        release.roamPhase === 'settling' &&
+        coasting.roamPhase === 'settling' &&
+        coasting.transitioning === false,
+      springFocusRamp: flingTrace.sawFocusRamp && flingTrace.sawMovingFocusRamp,
+      noTransitionDuringSpring:
+        flingTrace.settlingFrames >= 3 && flingTrace.allTransitionsOff,
+      finalPhaseIdle: afterFling.roamPhase === 'idle' && afterFling.roamTargetIndex === null,
+      stableAfterSettle:
+        afterFlingWait.angle === afterFling.angle &&
+        afterFlingWait.focusIndex === afterFling.focusIndex &&
+        afterFlingWait.events === afterFling.events &&
+        afterFlingWait.transitioning === false &&
+        afterFlingWait.roamPhase === 'idle',
     };
 
     // A sustained drag measures the frame rate while the wall follows the pointer.
@@ -278,8 +335,10 @@ async function run() {
           : null,
       changedDuringDrag: duringSustained.angle !== beforeSustained.angle,
       focusClearedDuringDrag: duringSustained.focusOutlined === false,
+      draggingPhase: duringSustained.roamPhase === 'drag',
       focusSettled: afterSustained.focusOutlined && afterSustained.focusVisible,
       focusEvents: afterSustained.events - beforeSustained.events,
+      finalPhaseIdle: afterSustained.roamPhase === 'idle',
     };
 
     // A move below the five pixel threshold stays a click and keeps the current focus while moving.
@@ -297,6 +356,7 @@ async function run() {
       focusIndex: afterTap.focusIndex,
       focusIndexUnchanged: afterTap.focusIndex === beforeTap.focusIndex,
       focusOutlined: afterTap.focusOutlined,
+      stayedIdle: midTap.roamPhase === 'idle' && afterTap.roamPhase === 'idle',
     };
 
     // A real click on another visible card still rotates once to that card and settles.
@@ -339,11 +399,49 @@ async function run() {
       angleChanged: afterClick.angle !== beforeClick.angle,
       focusSettled: afterClick.focusOutlined && afterClick.focusVisible && !afterClick.transitioning,
       ...clickSweep,
+      roamIdle: clicked.roamPhase === 'idle' && afterClick.roamPhase === 'idle',
       stableAfterSettle:
         afterClickWait.angle === afterClick.angle &&
         afterClickWait.focusIndex === afterClick.focusIndex &&
         afterClickWait.events === afterClick.events &&
         !afterClickWait.transitioning,
+    };
+
+    // Grabbing a wall while a spring is settling freezes it, clears the preview, and resumes cleanly.
+    const beforeInterrupt = await readState(page);
+    await page.mouse.move(900, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 3; step += 1) {
+      await page.mouse.move(900 - step * 90, 400);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(60);
+    const settlingBeforeGrab = await readState(page);
+    await page.mouse.move(640, 400);
+    await page.mouse.down();
+    const grabbed = await readState(page);
+    await page.waitForTimeout(100);
+    const held = await readState(page);
+    for (let step = 1; step <= 3; step += 1) {
+      await page.mouse.move(640 - step * 40, 400);
+      await page.waitForTimeout(12);
+    }
+    await page.mouse.up();
+    await waitForSettle(page, beforeInterrupt.events + 1);
+    const afterInterrupt = await readState(page);
+    result.interrupt = {
+      wasSettling: settlingBeforeGrab.roamPhase === 'settling',
+      grabbedPhase: grabbed.roamPhase === 'drag',
+      previewCleared: grabbed.focusOutlined === false,
+      frozenWhileHeld:
+        held.angle === grabbed.angle &&
+        held.roamPhase === 'drag' &&
+        held.transitioning === false,
+      eventsWhileHeld: held.events - beforeInterrupt.events,
+      focusEvents: afterInterrupt.events - beforeInterrupt.events,
+      focusSettled: afterInterrupt.focusOutlined && afterInterrupt.focusVisible,
+      finalPhaseIdle: afterInterrupt.roamPhase === 'idle',
     };
 
     // Horizontal wheel / trackpad scroll and plain vertical wheel both turn the wall with inertia.
@@ -361,6 +459,8 @@ async function run() {
       inertiaAfterWheel: afterWheelX.angle > immediateWheelX.angle,
       focusEvents: afterWheelX.events - beforeWheelX.events,
       focusSettled: afterWheelX.focusOutlined && afterWheelX.focusVisible,
+      magneticSettling: immediateWheelX.roamPhase === 'settling',
+      finalPhaseIdle: afterWheelX.roamPhase === 'idle',
     };
 
     const beforeWheelY = await readState(page);
@@ -376,6 +476,8 @@ async function run() {
       inertiaAfterWheel: afterWheelY.angle > immediateWheelY.angle,
       focusEvents: afterWheelY.events - beforeWheelY.events,
       focusSettled: afterWheelY.focusOutlined && afterWheelY.focusVisible,
+      magneticSettling: immediateWheelY.roamPhase === 'settling',
+      finalPhaseIdle: afterWheelY.roamPhase === 'idle',
     };
     await page.screenshot({ path: join(artifactsDir, 'wall-roam.png') });
     result.evidenceExists =
@@ -405,12 +507,15 @@ async function run() {
       releaseAngle: releasedReduced.angle,
       laterAngle: afterReduced.angle,
       changedDuringDrag: duringReduced.angle !== beforeReduced.angle,
+      draggingPhase: duringReduced.roamPhase === 'drag',
       noInertia: afterReduced.angle === releasedReduced.angle,
       focusedImmediately:
         releasedReduced.focusOutlined &&
         releasedReduced.focusVisible &&
         releasedReduced.transitioning === false,
       focusEvents: afterReduced.events - beforeReduced.events,
+      noSpring:
+        releasedReduced.roamPhase === 'idle' && afterReduced.roamPhase === 'idle',
     };
 
     result.ok =
@@ -421,35 +526,58 @@ async function run() {
       result.fling.inertiaAfterRelease &&
       result.fling.focusSettled &&
       result.fling.focusEventsAfterRelease === 1 &&
+      result.fling.magneticSettling &&
+      result.fling.springFocusRamp &&
+      result.fling.noTransitionDuringSpring &&
+      result.fling.finalPhaseIdle &&
+      result.fling.stableAfterSettle &&
       result.sustainedDrag.changedDuringDrag &&
       result.sustainedDrag.focusClearedDuringDrag &&
+      result.sustainedDrag.draggingPhase &&
       result.sustainedDrag.focusSettled &&
       result.sustainedDrag.focusEvents === 1 &&
+      result.sustainedDrag.finalPhaseIdle &&
       result.sustainedDrag.fps !== null &&
       result.sustainedDrag.fps >= FPS_LIMIT &&
       result.tap.events === 1 &&
       result.tap.stayedFocusedDuringMove &&
       result.tap.focusIndexUnchanged &&
       result.tap.focusOutlined &&
+      result.tap.stayedIdle &&
       result.cardClick.focusIndex === result.cardClick.targetIndex &&
       result.cardClick.events === 1 &&
       result.cardClick.angleChanged &&
       result.cardClick.focusSettled &&
       result.cardClick.transitionRuns === 1 &&
       result.cardClick.continuousDirection &&
+      result.cardClick.roamIdle &&
       result.cardClick.stableAfterSettle &&
+      result.interrupt.wasSettling &&
+      result.interrupt.grabbedPhase &&
+      result.interrupt.previewCleared &&
+      result.interrupt.frozenWhileHeld &&
+      result.interrupt.eventsWhileHeld === 0 &&
+      result.interrupt.focusEvents === 1 &&
+      result.interrupt.focusSettled &&
+      result.interrupt.finalPhaseIdle &&
       result.wheelHorizontal.turned &&
       result.wheelHorizontal.inertiaAfterWheel &&
       result.wheelHorizontal.focusEvents === 1 &&
       result.wheelHorizontal.focusSettled &&
+      result.wheelHorizontal.magneticSettling &&
+      result.wheelHorizontal.finalPhaseIdle &&
       result.wheelVertical.turned &&
       result.wheelVertical.inertiaAfterWheel &&
       result.wheelVertical.focusEvents === 1 &&
       result.wheelVertical.focusSettled &&
+      result.wheelVertical.magneticSettling &&
+      result.wheelVertical.finalPhaseIdle &&
       result.reducedMotion.changedDuringDrag &&
+      result.reducedMotion.draggingPhase &&
       result.reducedMotion.noInertia &&
       result.reducedMotion.focusedImmediately &&
       result.reducedMotion.focusEvents === 1 &&
+      result.reducedMotion.noSpring &&
       result.consoleErrors.length === 0 &&
       result.evidenceExists;
   } catch (error) {
@@ -457,7 +585,7 @@ async function run() {
     result.ok = false;
   } finally {
     if (browser !== undefined) await browser.close().catch(() => {});
-    dev.stop();
+    dev?.stop();
     await rm(dataDir, { recursive: true, force: true }).catch(() => {});
   }
   process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(result.ok ? 0 : 1));
