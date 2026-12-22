@@ -94,12 +94,8 @@ export function createCoverRoute(options: CoverRouteOptions = {}): Hono {
       size: size ?? 's',
     };
     if (cache !== undefined) {
-      try {
-        const cached = await cache.get(address);
-        if (cached !== null) return coverResponse(cached.body, cached.contentType, 'hit');
-      } catch {
-        // A damaged cache must not block the online cover path.
-      }
+      const cached = await cache.get(address).catch(() => null);
+      if (cached !== null) return coverResponse(cached.body, cached.contentType, 'hit');
     }
 
     const controller = new AbortController();
