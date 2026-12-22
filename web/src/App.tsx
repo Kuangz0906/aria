@@ -105,7 +105,10 @@ export function App() {
         syncedPlaybackTrackRef.current = null;
         return;
       }
-      if (syncedPlaybackTrackRef.current === detail.trackId) return;
+      // A new load is an explicit play/retry and should focus its track even when
+      // the retry keeps the same id. Timeline and pause/resume events must not pull
+      // focus back after the user has roamed away.
+      if (detail.status !== 'loading' && syncedPlaybackTrackRef.current === detail.trackId) return;
       const probe = probeRef.current;
       if (probe === null) return;
       const index = visibleTracks.findIndex((track) => track.id === detail.trackId);

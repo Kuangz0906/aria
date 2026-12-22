@@ -987,13 +987,32 @@ async function runClickToSound() {
       noticeDismissMs,
     };
 
+    // Index 11 is adjacent to the initial focus and clickable, but once enlarged it
+    // covers the remaining track cards. Step left once so playable neighbors are exposed.
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(
+      (expectedIndex) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.focusIndex === expectedIndex &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1 &&
+          wall.focusOutlined === true &&
+          wall.focusVisible === true
+        );
+      },
+      unplayableIndex - 1,
+      { timeout: 6000, polling: 25 },
+    );
+
     const preferred = [4, 1, 3, 5, 7, 9, 6, 8, 10, 11];
     const clicked = [];
     let playableChroma = null;
     for (let round = 0; round < 10; round += 1) {
       const clickedIndices = new Set(clicked.map((entry) => entry.index));
       let chosen = null;
-      for (let attempt = 0; attempt < 12 && chosen === null; attempt += 1) {
+      for (let attempt = 0; attempt < 16 && chosen === null; attempt += 1) {
         const orders = [preferred, stubTracks.map((_, index) => index)].map((order) =>
           order.filter(
             (index) => !clickedIndices.has(index) && stubTracks[index].playable && index !== unplayableIndex,
@@ -1012,7 +1031,28 @@ async function runClickToSound() {
           }
           if (chosen !== null) break;
         }
-        if (chosen === null) await page.waitForTimeout(120);
+        if (chosen === null) {
+          const previousIndex = await page.evaluate(
+            () => globalThis.window.__wallProbe?.focusIndex ?? null,
+          );
+          if (previousIndex === null) throw new Error('wall probe disappeared during click-to-sound');
+          await page.keyboard.press(previousIndex > 0 ? 'ArrowLeft' : 'ArrowRight');
+          await page.waitForFunction(
+            ({ from }) => {
+              const wall = globalThis.window.__wallProbe;
+              return (
+                wall !== undefined &&
+                wall.focusIndex !== from &&
+                wall.transitioning === false &&
+                wall.transitionProgress === 1 &&
+                wall.focusOutlined === true &&
+                wall.focusVisible === true
+              );
+            },
+            { from: previousIndex },
+            { timeout: 6000, polling: 25 },
+          );
+        }
       }
       if (chosen === null) throw new Error(`no clickable playable card for click ${round + 1}`);
       const track = stubTracks[chosen.index];
@@ -1103,6 +1143,21 @@ async function runClickToSound() {
         paused: after.audio?.paused ?? null,
         stateStatus: after.newStates[after.newStates.length - 1]?.status ?? null,
       });
+      await page.waitForFunction(
+        (expectedIndex) => {
+          const wall = globalThis.window.__wallProbe;
+          return (
+            wall !== undefined &&
+            wall.focusIndex === expectedIndex &&
+            wall.transitioning === false &&
+            wall.transitionProgress === 1 &&
+            wall.focusOutlined === true &&
+            wall.focusVisible === true
+          );
+        },
+        chosen.index,
+        { timeout: 6000, polling: 25 },
+      );
     }
     result.playableChroma = playableChroma;
     result.clickedCards = clicked;
