@@ -1370,7 +1370,24 @@ async function installCardPointHelpers(page) {
       return null;
     }
 
+    function findLabelCenter(index) {
+      const label = findLabel(index);
+      if (label === null) return null;
+      const transform = globalThis.getComputedStyle(label).transform;
+      if (transform === '' || transform === 'none') return null;
+      let matrix;
+      try {
+        matrix = new DOMMatrix(transform);
+      } catch {
+        return null;
+      }
+      const point = matrix.transformPoint(new DOMPoint(128, 128));
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+      return { x: point.x, y: point.y };
+    }
+
     globalThis.__queueCardPoint = findClickPoint;
+    globalThis.__queueLabelCenter = findLabelCenter;
   });
 }
 
@@ -1379,6 +1396,9 @@ async function queueCardPoint(page, index) {
   for (let attempt = 0; attempt < 18 && point === null; attempt += 1) {
     point = await page.evaluate((target) => globalThis.__queueCardPoint(target), index);
     if (point === null) await page.waitForTimeout(100);
+  }
+  if (point === null) {
+    point = await page.evaluate((target) => globalThis.__queueLabelCenter(target), index);
   }
   return point;
 }
@@ -1414,6 +1434,8 @@ async function readQueuePanelSnapshot(page) {
       focusPercent: Number(
         document.querySelector('.focusbar__progress')?.getAttribute('aria-valuenow') ?? Number.NaN,
       ),
+      focusTime:
+        document.querySelector('.focusbar__progress')?.getAttribute('aria-valuetext') ?? null,
       queueTitle: document.querySelector('.queue-panel__title')?.textContent ?? null,
       queueArtist: document.querySelector('.queue-panel__artist')?.textContent ?? null,
       queueCurrent: document.querySelector('.queue-panel__current-time')?.textContent ?? null,
@@ -1437,6 +1459,10 @@ async function readQueuePanelSnapshot(page) {
       focusRect: rectOf(focusbar),
       playbarRect: rectOf(playbar),
       activeElementLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+      noticeText: document.querySelector('.wall-notice')?.textContent?.trim() ?? null,
+      noticeVisible:
+        document.querySelector('.wall-notice')?.classList.contains('wall-notice--visible') ?? false,
+      menuOpen: document.querySelector('.wall-card-menu:not([hidden])') !== null,
       currentTimeMs:
         audio instanceof HTMLAudioElement && Number.isFinite(audio.currentTime)
           ? Math.round(audio.currentTime * 1000)
@@ -2197,6 +2223,8 @@ async function runQueuePanel() {
     cardNextPlay: null,
     queueItemNextPlay: null,
     layout: null,
+    unplayableCardNextPlay: null,
+    escapeMenuLayering: null,
     escapeClose: null,
     consoleErrors: [],
     evidence: ['artifacts/queue-panel.png'],
@@ -2312,6 +2340,7 @@ async function runQueuePanel() {
       title: initial.playbarTitle,
       focusTitle: initial.focusTitle,
       focusbarTitle: initial.focusbarTitle,
+      focusTime: initial.focusTime,
       queueTitle: initial.queueTitle,
       current: initial.playbarCurrent,
       queueCurrent: initial.queueCurrent,
@@ -2325,6 +2354,7 @@ async function runQueuePanel() {
         initial.playbarTitle === initial.queueTitle &&
         initial.playbarTitle === initial.activeTitle &&
         initial.focusbarTitle === `${initial.focusTitle} - ${initial.focusArtist}` &&
+        initial.focusTime === `${initial.playbarCurrent} / ${initial.playbarDuration}` &&
         initial.playbarCurrent === initial.queueCurrent &&
         initial.playbarDuration === initial.queueDuration &&
         Math.abs(initial.playbarPercent - initial.queuePercent) <= 0.2 &&
@@ -2369,6 +2399,7 @@ async function runQueuePanel() {
       queueTitle: afterJump.queueTitle,
       activeTitle: afterJump.activeTitle,
       focusTitle: afterJump.focusTitle,
+      focusTime: afterJump.focusTime,
       current: afterJump.playbarCurrent,
       queueCurrent: afterJump.queueCurrent,
       duration: afterJump.playbarDuration,
@@ -2381,6 +2412,7 @@ async function runQueuePanel() {
         afterJump.queueTitle === jumpTarget.name &&
         afterJump.activeTitle === jumpTarget.name &&
         afterJump.focusTitle === jumpTarget.name &&
+        afterJump.focusTime === `${afterJump.playbarCurrent} / ${afterJump.playbarDuration}` &&
         afterJump.playbarCurrent === afterJump.queueCurrent &&
         afterJump.playbarDuration === afterJump.queueDuration &&
         afterJump.panelOpen === true &&
@@ -2470,6 +2502,78 @@ async function runQueuePanel() {
     mkdirSync(artifactsDir, { recursive: true });
     await page.screenshot({ path: queuePanelScreenshotPath });
 
+    const beforeUnplayable = await readQueuePanelSnapshot(page);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(
+      (index) => globalThis.window.__wallProbe?.focusIndex === index,
+      PLAYBAR_UNPLAYABLE_INDEX,
+      { timeout: 2000, polling: 25 },
+    );
+    const unplayablePoint = await queueCardPoint(page, PLAYBAR_UNPLAYABLE_INDEX);
+    if (unplayablePoint === null) throw new Error('unplayable card for queue menu was not clickable');
+    await page.mouse.click(unplayablePoint.x, unplayablePoint.y, { button: 'right' });
+    await page.waitForSelector('.wall-card-menu:not([hidden])');
+    const unplayableAction = page.locator('.wall-card-menu__action');
+    const unplayableMenuTitle = await page.locator('.wall-card-menu__title').textContent();
+    const unplayableActionEnabled = await unplayableAction.isEnabled();
+    await unplayableAction.click();
+    await page.waitForFunction(() => {
+      const notice = document.querySelector('.wall-notice');
+      return (
+        notice?.classList.contains('wall-notice--visible') === true &&
+        notice.textContent?.includes('该歌曲不可播放') === true
+      );
+    });
+    const afterUnplayable = await readQueuePanelSnapshot(page);
+    result.unplayableCardNextPlay = {
+      menuTitle: unplayableMenuTitle,
+      actionEnabled: unplayableActionEnabled,
+      noticeText: afterUnplayable.noticeText,
+      noticeVisible: afterUnplayable.noticeVisible,
+      menuClosed: !afterUnplayable.menuOpen,
+      panelStillOpen: afterUnplayable.panelOpen,
+      orderUnchanged: afterUnplayable.order.join('|') === beforeUnplayable.order.join('|'),
+      matched:
+        unplayableMenuTitle ===
+          `${stubTracks[PLAYBAR_UNPLAYABLE_INDEX].name} · ${stubTracks[PLAYBAR_UNPLAYABLE_INDEX].artists[0]}` &&
+        unplayableActionEnabled === true &&
+        afterUnplayable.noticeText === '该歌曲不可播放' &&
+        afterUnplayable.noticeVisible === true &&
+        afterUnplayable.menuOpen === false &&
+        afterUnplayable.panelOpen === true &&
+        afterUnplayable.order.join('|') === beforeUnplayable.order.join('|'),
+    };
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(
+      (name) => globalThis.window.__wallProbe?.focusTitle === name,
+      stubTracks[1].name,
+      { timeout: 2000, polling: 25 },
+    );
+
+    const returnFocusLabel = await page.evaluate(
+      () => document.activeElement?.getAttribute('aria-label') ?? null,
+    );
+    const layeringPoint = await queueCardPoint(page, 1);
+    if (layeringPoint === null) throw new Error('card for Escape layering check was not clickable');
+    await page.mouse.click(layeringPoint.x, layeringPoint.y, { button: 'right' });
+    await page.waitForSelector('.wall-card-menu:not([hidden])');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('.wall-card-menu');
+      return menu instanceof HTMLElement && menu.hidden;
+    });
+    const afterMenuEscape = await readQueuePanelSnapshot(page);
+    result.escapeMenuLayering = {
+      menuClosed: !afterMenuEscape.menuOpen,
+      panelStillOpen: afterMenuEscape.panelOpen,
+      returnFocusLabel,
+      activeElementLabel: afterMenuEscape.activeElementLabel,
+      matched:
+        afterMenuEscape.menuOpen === false &&
+        afterMenuEscape.panelOpen === true &&
+        (returnFocusLabel === null || afterMenuEscape.activeElementLabel === returnFocusLabel),
+    };
+
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('.queue-panel') === null);
     await page.waitForFunction(
@@ -2497,6 +2601,8 @@ async function runQueuePanel() {
       result.cardNextPlay.matched === true &&
       result.queueItemNextPlay.matched === true &&
       result.layout.noOverlap === true &&
+      result.unplayableCardNextPlay.matched === true &&
+      result.escapeMenuLayering.matched === true &&
       result.escapeClose.panelClosed === true &&
       result.escapeClose.expanded === 'false' &&
       result.escapeClose.focusRestored === true &&
