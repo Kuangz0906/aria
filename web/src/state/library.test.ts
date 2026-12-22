@@ -154,6 +154,10 @@ function libraryBody(trackCount: number) {
   };
 }
 
+function libraryWithTracks(tracks: LibraryTrack[]) {
+  return { playlists: [], tracks, updatedAt: 1 };
+}
+
 type StoreModule = typeof import('./library.ts');
 let storeModule: StoreModule;
 
@@ -198,7 +202,22 @@ async function openWithPlaylists(playlists: Playlist[], total = 0): Promise<void
   await opening;
 }
 
+async function openWithLibrary(playlists: Playlist[], tracks: LibraryTrack[]): Promise<void> {
+  const opening = store().openDrawer();
+  calls[0].respond({ playlists });
+  calls[1].respond(libraryWithTracks(tracks));
+  await opening;
+}
+
 describe('library store', () => {
+  it('starts with defaults: all tracks, playlist grouping and hidden unplayable songs', () => {
+    expect(store().libraryTracks).toEqual([]);
+    expect(store().wallTracks).toEqual([]);
+    expect(store().filter).toEqual({ kind: 'all' });
+    expect(store().sort).toBe('playlist');
+    expect(store().hideUnplayable).toBe(true);
+  });
+
   it('opens the drawer, loads playlists and selects favorites by default', async () => {
     const opening = store().openDrawer();
     expect(store().drawerOpen).toBe(true);
@@ -605,5 +624,164 @@ describe('library store', () => {
     expect(store().wallLoaded).toBe(true);
     expect(store().wallTracks).toHaveLength(3);
     expect(store().libraryTotal).toBe(3);
+  });
+
+  it('derives wall tracks synchronously when filter, sort or unplayable visibility changes', async () => {
+    const playlists = [
+      makePlaylist('qq:pl-1', '通勤', 'created:1'),
+      { ...makePlaylist('netease:pl-2', '夜跑', 'collected:2'), provider: 'netease' as const },
+    ];
+    const tracks: LibraryTrack[] = [
+      { ...makeTrack(0), name: 'Gamma' },
+      { ...makeTrack(1), name: 'Alpha', playlistOrders: { 'qq:pl-1': 1 } },
+      { ...makeTrack(2), name: 'Zeta', playlistOrders: { 'qq:pl-1': 2 } },
+      {
+        ...makeTrack(3),
+        id: 'netease:track:3',
+        provider: 'netease',
+        name: 'Beta',
+        playlistIds: ['netease:pl-2'],
+        playlistOrders: { 'netease:pl-2': 0 },
+      },
+      {
+        ...makeTrack(4),
+        id: 'qq:track:4',
+        name: 'Aaa',
+        playable: false,
+        playlistIds: ['qq:pl-1'],
+        playlistOrders: { 'qq:pl-1': 0 },
+      },
+    ];
+    await openWithLibrary(playlists, tracks);
+
+    expect(store().wallTracks.map((track) => track.id)).toEqual([
+      'qq:track:0',
+      'qq:track:1',
+      'qq:track:2',
+      'netease:track:3',
+    ]);
+    expect(store().libraryTotal).toBe(5);
+
+    store().setSort('title');
+    expect(store().wallTracks.map((track) => track.title)).toEqual([
+      'Alpha',
+      'Beta',
+      'Gamma',
+      'Zeta',
+    ]);
+
+    store().setFilter({ kind: 'playlist', playlistId: 'qq:pl-1' });
+    expect(store().wallTracks.map((track) => track.id)).toEqual([
+      'qq:track:1',
+      'qq:track:0',
+      'qq:track:2',
+    ]);
+
+    store().setFilter({ kind: 'platform', platform: 'netease' });
+    expect(store().wallTracks.map((track) => track.id)).toEqual(['netease:track:3']);
+
+    store().setFilter({ kind: 'all' });
+    store().setSort('playlist');
+    store().setHideUnplayable(false);
+    expect(store().wallTracks.map((track) => track.id)).toEqual([
+      'qq:track:0',
+      'qq:track:4',
+      'qq:track:1',
+      'qq:track:2',
+      'netease:track:3',
+    ]);
+    expect(store().wallTracks[1]?.playable).toBe(false);
+    expect(store().libraryTotal).toBe(5);
+
+    store().setHideUnplayable(true);
+    expect(store().wallTracks.map((track) => track.id)).toEqual([
+      'qq:track:0',
+      'qq:track:1',
+      'qq:track:2',
+      'netease:track:3',
+    ]);
+  });
+
+  it('loads playlist options without fetching or changing the wall snapshot', async () => {
+    const loading = store().loadWall();
+    calls[0].respond(libraryBody(3));
+    await loading;
+    const before = store().libraryTracks;
+
+    const options = store().loadPlaylistOptions();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.method).toBe('GET');
+    expect(calls[1]?.path).toBe('/api/playlists');
+    calls[1]?.respond({ playlists: PLAYLISTS });
+    await options;
+
+    expect(calls).toHaveLength(2);
+    expect(store().libraryTracks).toBe(before);
+    expect(store().libraryTotal).toBe(3);
+    expect(store().playlists).toHaveLength(3);
+    expect(store().wallTracks).toHaveLength(3);
+    expect(store().filter).toEqual({ kind: 'all' });
+    expect(store().sort).toBe('playlist');
+    expect(store().hideUnplayable).toBe(true);
+  });
+
+  it('preserves active controls when wall snapshots refresh', async () => {
+    const playlists = [
+      makePlaylist('qq:pl-1', '通勤', 'created:1'),
+      { ...makePlaylist('netease:pl-2', '夜跑', 'collected:2'), provider: 'netease' as const },
+    ];
+    const firstTracks: LibraryTrack[] = [
+      { ...makeTrack(0), name: 'Zeta' },
+      { ...makeTrack(1), name: 'Alpha' },
+      {
+        ...makeTrack(2),
+        id: 'netease:track:2',
+        provider: 'netease',
+        name: 'Beta',
+        playlistIds: ['netease:pl-2'],
+        playlistOrders: { 'netease:pl-2': 0 },
+      },
+    ];
+    await openWithLibrary(playlists, firstTracks);
+    store().setFilter({ kind: 'platform', platform: 'qq' });
+    store().setSort('title');
+    store().setHideUnplayable(false);
+
+    const reloading = store().loadWall();
+    calls.at(-1)?.respond(
+      libraryWithTracks([
+        { ...makeTrack(0), name: 'Zeta' },
+        { ...makeTrack(1), name: 'Alpha' },
+        { ...makeTrack(2), name: 'Aardvark', playable: false },
+      ]),
+    );
+    await reloading;
+    expect(store().filter).toEqual({ kind: 'platform', platform: 'qq' });
+    expect(store().sort).toBe('title');
+    expect(store().hideUnplayable).toBe(false);
+    expect(store().wallTracks.map((track) => track.title)).toEqual(['Aardvark', 'Alpha', 'Zeta']);
+
+    const refreshing = store().refreshTotal();
+    calls.at(-1)?.respond(
+      libraryWithTracks([
+        { ...makeTrack(0), name: 'Zeta' },
+        { ...makeTrack(1), name: 'Alpha' },
+        { ...makeTrack(2), name: 'Aardvark', playable: false },
+        {
+          ...makeTrack(3),
+          id: 'netease:track:3',
+          provider: 'netease',
+          name: 'Beta',
+          playlistIds: ['netease:pl-2'],
+          playlistOrders: { 'netease:pl-2': 0 },
+        },
+      ]),
+    );
+    await refreshing;
+    expect(store().filter).toEqual({ kind: 'platform', platform: 'qq' });
+    expect(store().sort).toBe('title');
+    expect(store().hideUnplayable).toBe(false);
+    expect(store().libraryTotal).toBe(4);
+    expect(store().wallTracks.map((track) => track.title)).toEqual(['Aardvark', 'Alpha', 'Zeta']);
   });
 });

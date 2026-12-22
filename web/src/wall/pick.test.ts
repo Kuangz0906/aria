@@ -11,6 +11,8 @@ function track(index: number): WallTrack {
     platform: 'qq',
     coverUrl: `https://example.com/${index}.jpg`,
     playable: index !== 0,
+    playlistIds: ['qq:pl-test'],
+    playlistOrders: { 'qq:pl-test': index },
   };
 }
 

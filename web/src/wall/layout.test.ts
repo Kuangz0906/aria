@@ -10,6 +10,8 @@ function tracks(count: number): WallTrack[] {
     platform: 'qq' as const,
     coverUrl: `https://example.com/${index}.jpg`,
     playable: true,
+    playlistIds: ['qq:pl-test'],
+    playlistOrders: { 'qq:pl-test': index },
   }));
 }
 

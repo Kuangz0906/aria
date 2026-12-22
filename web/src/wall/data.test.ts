@@ -47,7 +47,22 @@ describe('toWallTrack', () => {
       platform: 'netease',
       coverUrl: '',
       playable: true,
+      playlistIds: ['qq:created:201'],
+      playlistOrders: { 'qq:created:201': 0 },
     });
+  });
+
+  it('copies playlist membership and per-playlist order into fresh collections', () => {
+    const source = makeLibraryTrack({
+      playlistIds: ['qq:created:201', 'qq:collected:202'],
+      playlistOrders: { 'qq:created:201': 4, 'qq:collected:202': 9 },
+    });
+    const mapped = toWallTrack(source);
+
+    expect(mapped.playlistIds).toEqual(['qq:created:201', 'qq:collected:202']);
+    expect(mapped.playlistOrders).toEqual({ 'qq:created:201': 4, 'qq:collected:202': 9 });
+    expect(mapped.playlistIds).not.toBe(source.playlistIds);
+    expect(mapped.playlistOrders).not.toBe(source.playlistOrders);
   });
 
   it('keeps the playable flag from the library track', () => {
@@ -98,6 +113,10 @@ describe('parseWallLibrary', () => {
         { ...valid, provider: 'fake' },
         { ...valid, coverUrl: null },
         { ...valid, playable: 'yes' },
+        { ...valid, playlistIds: 'qq:created:201' },
+        { ...valid, playlistIds: ['qq:created:201', 7] },
+        { ...valid, playlistOrders: null },
+        { ...valid, playlistOrders: { 'qq:created:201': '0' } },
         withoutPlayable,
         { ...valid, id: 'qq:track:2', playable: false },
       ],
@@ -137,6 +156,8 @@ describe('fetchWallLibrary', () => {
           platform: 'qq',
           coverUrl: 'https://example.com/cover.jpg',
           playable: true,
+          playlistIds: ['qq:created:201'],
+          playlistOrders: { 'qq:created:201': 0 },
         },
         {
           id: 'netease:2',
@@ -145,6 +166,8 @@ describe('fetchWallLibrary', () => {
           platform: 'netease',
           coverUrl: 'https://example.com/cover.jpg',
           playable: true,
+          playlistIds: ['qq:created:201'],
+          playlistOrders: { 'qq:created:201': 0 },
         },
       ],
     });

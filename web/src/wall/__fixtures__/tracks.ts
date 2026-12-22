@@ -11,11 +11,17 @@ function coverUrl(index: number): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export const FIXTURE_2000: readonly WallTrack[] = Array.from({ length: 2000 }, (_, index) => ({
-  id: `qq:fixture-${index}`,
-  title: TITLES[index % TITLES.length],
-  artist: ARTISTS[index % ARTISTS.length],
-  platform: index % 9 === 0 ? 'netease' : 'qq',
-  coverUrl: coverUrl(index),
-  playable: true,
-}));
+export const FIXTURE_2000: readonly WallTrack[] = Array.from({ length: 2000 }, (_, index) => {
+  const platform = index % 9 === 0 ? 'netease' : 'qq';
+  const playlistId = platform === 'qq' ? 'qq:fixture' : 'netease:fixture';
+  return {
+    id: `qq:fixture-${index}`,
+    title: TITLES[index % TITLES.length],
+    artist: ARTISTS[index % ARTISTS.length],
+    platform,
+    coverUrl: coverUrl(index),
+    playable: true,
+    playlistIds: [playlistId],
+    playlistOrders: { [playlistId]: index },
+  };
+});

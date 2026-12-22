@@ -81,6 +81,8 @@ function track(id: string, playable = true): WallTrack {
     platform: 'qq',
     coverUrl: '',
     playable,
+    playlistIds: ['qq:pl-test'],
+    playlistOrders: { 'qq:pl-test': 0 },
   };
 }
 
@@ -104,6 +106,7 @@ function setup(
     ...options,
   });
   controller.setScope(SCOPE);
+  states.length = 0;
   return { audio, states, controller };
 }
 
@@ -164,6 +167,43 @@ describe('createPlaybackController', () => {
     expect(states).toEqual([]);
     expect(audio.playCalls).toBe(0);
     expect(controller.state().status).toBe('idle');
+  });
+
+  it('rebuilds and emits the playable queue length while idle', async () => {
+    const audio = new FakeAudio();
+    const states: PlaybackState[] = [];
+    const controller = createPlaybackController({
+      fetchStream: async (id) => streamOk(`https://cdn.example.com/${id}.flac`),
+      createAudio: () => audio,
+      dispatch: (state) => states.push(state),
+    });
+
+    controller.setScope(SCOPE);
+
+    expect(controller.state()).toMatchObject({
+      status: 'idle',
+      trackId: null,
+      queueIndex: -1,
+      queueLength: 3,
+    });
+    expect(states.at(-1)?.queueLength).toBe(3);
+    expect(await controller.next()).toBe(true);
+    audio.emit('playing');
+    expect(controller.state()).toMatchObject({
+      status: 'playing',
+      trackId: 'a',
+      queueIndex: 0,
+      queueLength: 3,
+    });
+
+    controller.stop();
+    controller.setScope([track('x', false), track('y')]);
+    expect(controller.state()).toMatchObject({
+      status: 'idle',
+      trackId: null,
+      queueIndex: -1,
+      queueLength: 1,
+    });
   });
 
   it('maps stream failures through the underlying controller message', async () => {
@@ -402,15 +442,26 @@ describe('createPlaybackController', () => {
     expect(controller.state().trackId).toBe('a');
   });
 
-  it('keeps the existing queue when the current track leaves the scope', async () => {
+  it('stops playback and adopts the new playable scope when the current track is filtered out', async () => {
     const { controller, audio } = setup();
     await startPlaying(controller, audio, 'a');
 
-    controller.setScope([track('c'), track('d')]);
+    controller.setScope([track('c'), track('d', false), track('e')]);
 
+    expect(audio.paused).toBe(true);
+    expect(audio.src).toBe('');
+    expect(controller.state()).toMatchObject({
+      status: 'idle',
+      trackId: null,
+      queueIndex: -1,
+      queueLength: 2,
+    });
+    expect(await controller.next()).toBe(true);
+    audio.emit('playing');
+    expect(controller.state()).toMatchObject({ trackId: 'c', queueIndex: 0, queueLength: 2 });
     await controller.next();
     audio.emit('playing');
-    expect(controller.state()).toMatchObject({ trackId: 'c', queueIndex: 1, queueLength: 3 });
+    expect(controller.state()).toMatchObject({ trackId: 'e', queueIndex: 1, queueLength: 2 });
   });
 
   it('cycles playback modes and distinguishes natural end from manual next in single-loop mode', async () => {

@@ -16,6 +16,8 @@ interface WallTrackFields {
   provider: Provider;
   coverUrl: string;
   playable: boolean;
+  playlistIds: readonly string[];
+  playlistOrders: Readonly<Record<string, number>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -39,6 +41,8 @@ function mapTrackFields(track: WallTrackFields): WallTrack {
     platform: track.provider,
     coverUrl: track.coverUrl,
     playable: track.playable,
+    playlistIds: [...track.playlistIds],
+    playlistOrders: { ...track.playlistOrders },
   };
 }
 
@@ -52,13 +56,31 @@ export function toWallTracks(tracks: readonly LibraryTrack[]): WallTrack[] {
 
 function parseTrack(value: unknown): WallTrack | null {
   if (!isRecord(value)) return null;
-  const { id, name, artists, provider, coverUrl, playable } = value;
+  const { id, name, artists, provider, coverUrl, playable, playlistIds, playlistOrders } = value;
   if (typeof id !== 'string' || typeof name !== 'string') return null;
   if (!Array.isArray(artists) || !artists.every((artist) => typeof artist === 'string')) return null;
   if (!isProvider(provider)) return null;
   if (typeof coverUrl !== 'string') return null;
   if (typeof playable !== 'boolean') return null;
-  return mapTrackFields({ id, name, artists, provider, coverUrl, playable });
+  if (!Array.isArray(playlistIds) || !playlistIds.every((playlistId) => typeof playlistId === 'string')) {
+    return null;
+  }
+  if (!isRecord(playlistOrders)) return null;
+  const orders: Record<string, number> = {};
+  for (const [playlistId, order] of Object.entries(playlistOrders)) {
+    if (typeof order !== 'number' || !Number.isFinite(order)) return null;
+    orders[playlistId] = order;
+  }
+  return mapTrackFields({
+    id,
+    name,
+    artists,
+    provider,
+    coverUrl,
+    playable,
+    playlistIds,
+    playlistOrders: orders,
+  });
 }
 
 export function parseWallLibrary(body: unknown): WallTrack[] | null {

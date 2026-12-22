@@ -5,6 +5,22 @@ export interface WallTrack {
   platform: 'qq' | 'netease';
   coverUrl: string;
   playable: boolean;
+  playlistIds: readonly string[];
+  playlistOrders: Readonly<Record<string, number>>;
+}
+
+export type WallFilter =
+  | { kind: 'all' }
+  | { kind: 'platform'; platform: WallTrack['platform'] }
+  | { kind: 'playlist'; playlistId: string };
+
+export type WallSort = 'playlist' | 'title';
+
+export interface WallSelectionOptions {
+  filter: WallFilter;
+  sort: WallSort;
+  hideUnplayable: boolean;
+  playlistIds: readonly string[];
 }
 
 export interface WallPose {
@@ -80,4 +96,84 @@ export function computeWallLayout(tracks: readonly WallTrack[], options: WallLay
   }
 
   return { rows, columns, radius, angularStep, cardWidth, cardHeight, gap, rowGap, poses };
+}
+
+function matchesFilter(track: WallTrack, filter: WallFilter): boolean {
+  switch (filter.kind) {
+    case 'all':
+      return true;
+    case 'platform':
+      return track.platform === filter.platform;
+    case 'playlist':
+      return track.playlistIds.includes(filter.playlistId);
+    default: {
+      const exhaustive: never = filter;
+      return exhaustive;
+    }
+  }
+}
+
+function playlistOrderOf(track: WallTrack, playlistId: string): number {
+  const order = track.playlistOrders[playlistId];
+  return typeof order === 'number' && Number.isFinite(order) ? order : Number.POSITIVE_INFINITY;
+}
+
+function compareNumbers(a: number, b: number): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+export function selectWallTracks(
+  tracks: readonly WallTrack[],
+  options: WallSelectionOptions,
+): WallTrack[] {
+  const playlistIds: string[] = [];
+  const seenPlaylists = new Set<string>();
+  for (const playlistId of options.playlistIds) {
+    if (seenPlaylists.has(playlistId)) continue;
+    seenPlaylists.add(playlistId);
+    playlistIds.push(playlistId);
+  }
+  const playlistRank = new Map(playlistIds.map((playlistId, index) => [playlistId, index] as const));
+
+  const selected: { track: WallTrack; inputIndex: number; groupRank: number; order: number }[] = [];
+  for (let inputIndex = 0; inputIndex < tracks.length; inputIndex += 1) {
+    const track = tracks[inputIndex];
+    if (!matchesFilter(track, options.filter)) continue;
+    if (options.hideUnplayable && !track.playable) continue;
+
+    let groupRank = Number.POSITIVE_INFINITY;
+    let order = Number.POSITIVE_INFINITY;
+    if (options.sort === 'playlist') {
+      if (options.filter.kind === 'playlist') {
+        order = playlistOrderOf(track, options.filter.playlistId);
+      } else {
+        for (const playlistId of playlistIds) {
+          if (!track.playlistIds.includes(playlistId)) continue;
+          groupRank = playlistRank.get(playlistId) ?? Number.POSITIVE_INFINITY;
+          order = playlistOrderOf(track, playlistId);
+          break;
+        }
+      }
+    }
+    selected.push({ track, inputIndex, groupRank, order });
+  }
+
+  selected.sort((a, b) => {
+    if (options.sort === 'title') {
+      const byTitle = a.track.title.localeCompare(b.track.title, 'zh-CN', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (byTitle !== 0) return byTitle;
+      return a.inputIndex - b.inputIndex;
+    }
+    const byGroup = compareNumbers(a.groupRank, b.groupRank);
+    if (byGroup !== 0) return byGroup;
+    const byOrder = compareNumbers(a.order, b.order);
+    if (byOrder !== 0) return byOrder;
+    return a.inputIndex - b.inputIndex;
+  });
+
+  return selected.map((entry) => entry.track);
 }

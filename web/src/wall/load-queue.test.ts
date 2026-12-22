@@ -20,6 +20,8 @@ function pose(index: number, angle: number, overrides: Partial<WallPose> = {}): 
       platform: 'qq',
       coverUrl: `https://example.com/${index}.jpg`,
       playable: true,
+      playlistIds: ['qq:pl-test'],
+      playlistOrders: { 'qq:pl-test': index },
     },
     ...overrides,
   };

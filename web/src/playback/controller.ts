@@ -529,10 +529,37 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
     setScope(nextScope) {
       if (disposed) return;
       scope = [...nextScope];
-      if (current.status === 'idle' || current.trackId === null) return;
+      const idleQueue = createQueue(scope, null);
+      const idleLength = idleQueue.tracks.length;
+      if (current.status === 'idle' || current.trackId === null) {
+        queue = idleQueue;
+        current = { ...idleSnapshot(), queueIndex: -1, queueLength: idleLength };
+        emit();
+        return;
+      }
       const rebuilt = createQueue(scope, current.trackId);
-      if (rebuilt.tracks.length === 0) return;
-      if (queueCurrent(rebuilt)?.id !== current.trackId) return;
+      if (rebuilt.tracks.length === 0 || queueCurrent(rebuilt)?.id !== current.trackId) {
+        loadRound += 1;
+        refreshAttempt += 1;
+        cacheEpoch += 1;
+        clearTimers();
+        inflight.clear();
+        urlCache.clear();
+        if (audio !== null) {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        }
+        queue = idleQueue;
+        currentStream = null;
+        activeNotice = null;
+        plannedNextIndex = -1;
+        prefetchKey = null;
+        refreshing = false;
+        current = { ...idleSnapshot(), queueIndex: -1, queueLength: idleLength };
+        emit();
+        return;
+      }
       queue = rebuilt;
       planAutomaticNext();
       prefetchKey = null;
@@ -549,6 +576,7 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
     },
     async next() {
       if (disposed || queue.tracks.length === 0) return false;
+      if (current.status === 'idle' || current.trackId === null) return await load(queue, 0);
       const index = nextPlaybackIndex(
         queue.index,
         queue.tracks.length,
@@ -560,6 +588,7 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
     },
     async previous() {
       if (disposed || queue.tracks.length === 0) return false;
+      if (current.status === 'idle' || current.trackId === null) return await load(queue, 0);
       return await load(queue, previousPlaybackIndex(queue.index, queue.tracks.length));
     },
     async toggle() {

@@ -10,6 +10,8 @@ function track(id: string, playable = true): WallTrack {
     platform: 'qq',
     coverUrl: '',
     playable,
+    playlistIds: ['qq:pl-test'],
+    playlistOrders: { 'qq:pl-test': 0 },
   };
 }
 
