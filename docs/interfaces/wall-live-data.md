@@ -33,12 +33,14 @@ export async function fetchWallLibrary(signal?: AbortSignal): Promise<WallLibrar
 | `provider` | `platform` | `'qq'` 或 `'netease'` |
 | `coverUrl` | `coverUrl` | 原样；空串保留为占位态，由卡片层显示占位 |
 | `playable` | `playable` | 原样布尔值（S40 起） |
+| `playlistIds` | `playlistIds` | 复制字符串数组（S24 起） |
+| `playlistOrders` | `playlistOrders` | 复制歌单 ID 到有限数字顺序的映射（S24 起） |
 
 `fetchWallLibrary` 约定：
 
 - `GET /api/library`，超时 10 秒；`signal` 可取消。
 - 顶层必须带 `tracks` 数组，否则 `{ ok: false, reason: 'other' }`。
-- 逐项校验 `id`、`name`、`artists`、`provider`、`coverUrl`、`playable`（布尔）；缺字段或类型不对的单项跳过，不拖垮整面墙。
+- 逐项校验 `id`、`name`、`artists`、`provider`、`coverUrl`、`playable`（布尔）、`playlistIds`（字符串数组）与 `playlistOrders`（有限数字映射）；缺字段或类型不对的单项跳过，不拖垮整面墙。
 - `tracks` 保持服务端顺序；`total` 为解析后的曲目数，与 `libraryTotal` 对齐。
 - 网络异常/超时/取消为 `{ ok: false, reason: 'network' }`；非 2xx 或结构错误为 `{ ok: false, reason: 'other' }`。
 
@@ -86,7 +88,7 @@ interface LibraryStore {
 
 ### 墙面与 React 接线
 
-- 正常视图（非 `?fixture=2000`）始终挂载一面墙：启动时用空曲库挂载，随后随 `wallTracks` 变化调用 `wallProbe.setTracks(tracks)`。
+- 正常视图（非 `?fixture=2000`）始终挂载一面墙：启动时用空曲库挂载，随后随 `wallTracks` 变化调用 `wallProbe.setTracks(tracks, { animate: true })`。
 - 未绑定账号且账号列表已加载时，墙只显示装饰补位（不放真实曲目），中央显示引导卡。
 - `?fixture=2000` 继续挂载 `FIXTURE_2000`，不显示真实曲库墙与引导卡，保证 S30–S32 脚本回归。
 - 焦点信息条在 fixture 或有真实曲目时显示；空墙不显示。
@@ -112,9 +114,11 @@ interface LibraryStore {
 | `trackCount` | 真实曲目数（不含补位） |
 | `fillCount` | 装饰补位卡数 |
 | `labelCount` | 当前可见的卡片文字覆盖层数量 |
-| `setTracks(tracks)` | 用新曲目重建墙面，保留当前旋转角度，尽可能保留同一焦点索引，并重新按视野加载封面 |
+| `setTracks(tracks, options?)` | 用新曲目重建墙面；`options.animate` 默认 `false` 立即生效，`true` 时按曲目 ID 重排。优先保留同一焦点曲目，否则停在既有视角最近的可用列，并重新按视野加载封面 |
 
 `cardCount` 保持为总卡数（真实曲目 + 补位）。
+
+S24 新增的筛选、排序、隐藏状态、队列范围与重排探针字段见 [wall-filter-relayout.md](wall-filter-relayout.md)。
 
 ## 空状态与引导
 

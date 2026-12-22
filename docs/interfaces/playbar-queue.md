@@ -98,13 +98,13 @@ export function createPlaybackController(options?: {
 
 - 默认 `createAudio` 创建隐藏的 `<audio data-mfr-audio>`（`preload = 'auto'`）并挂到 `document.body`，在首次需要播放时创建；`dispose` 时暂停、清空 `src` 并移除。单测可注入假元素。
 - 默认 `dispatch` 在 `window` 派发 `CustomEvent<PlaybackState>('playback:state', { detail })`；每次状态变化都派发完整快照（`state()` 返回副本）。
-- 初始状态：`idle`、`trackId: null`、`message: null`、`positionMs: 0`、`durationMs: 0`、`volume: 1`、`muted: false`、`queueIndex: -1`、`queueLength: 0`。
-- `setScope(scope)` 保存当前范围（浅拷贝）。空闲时只影响之后的 `play()`。播放中若当前曲目仍在新范围的可播放曲目里，把队列重建为以当前曲目为首（`index: 0`，播放不中断）；当前曲目不在新范围时保持原队列与播放不变。当前队列为空时也记录范围，供下一次 `play()` 使用。
+- 控制器刚创建时状态为 `idle`、`trackId: null`、`message: null`、`positionMs: 0`、`durationMs: 0`、`volume: 1`、`muted: false`、`queueIndex: -1`、`queueLength: 0`；真实曲库页随后调用 `setScope(visibleTracks)`，把当前范围内可播放曲目写入空闲队列并派发带非零 `queueLength` 的快照。
+- `setScope(scope)` 保存当前范围（浅拷贝）并立即重建可播放队列。空闲时进入 `idle`、`queueIndex: -1`、`queueLength` 等于新队列长度并派发，使队列与筛选结果同步；播放中若当前曲目仍在新范围的可播放曲目里，把队列重建为以当前曲目为首（`index: 0`，播放不中断）；当前曲目不在新范围时停止播放、清空取流缓存并采用新的空闲可播放队列。
 - `play(trackId)`：用保存的范围 `createQueue(scope, trackId)`；队列为空或 `trackId` 不在队列中（不可播放或不在范围）返回 `false` 且不改变状态。否则开始播放 `queueCurrent(queue)`：
   1. 状态置 `loading`、`trackId` 为目标曲、`message: null`、`positionMs: 0`、`durationMs: 0`、`queueIndex: 0`、`queueLength: queue.tracks.length`，派发。
   2. 经底层 `audio.ts` 控制器取流并播放（沿用 S40 令牌、`src`、`play()` 与失败文案）。
   3. 底层派发 `playing` → 状态 `playing`；派发 `failed` → 状态 `failed` 并带底层文案；底层 `idle` 在控制器主动 `stop` 之外的场景忽略。
-- `next()` / `previous()`：队列为空返回 `false`；用 `queueMove(queue, 1 | -1)` 移动（首尾循环），按上面的方式加载当前曲目并播放；返回加载结果。暂停中按下一首/上一首会开始播放新曲目。
+- `next()` / `previous()`：队列为空返回 `false`；空闲时加载新队列首曲；已有当前曲目时用 `queueMove(queue, 1 | -1)` 移动（首尾循环），按上面的方式加载当前曲目并播放；返回加载结果。暂停中按下一首/上一首会开始播放新曲目。
 - 自动下一首：媒体 `ended` 事件触发；队列非空时 `next()`（末首结束后回到首首），队列为空时置 `idle`。不实现失败跳过与连续失败暂停（S45）。
 - `toggle()`：
   - `playing` → `audio.pause()`，状态置 `paused`，位置与曲目保持，派发。
