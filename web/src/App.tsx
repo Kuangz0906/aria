@@ -229,7 +229,7 @@ export function App() {
           queueButtonRef={queueButtonRef}
         />
       )}
-      {!wallFixture && visibleTracks.length > 0 && (
+      {queueOpen && !wallFixture && visibleTracks.length > 0 && (
         <QueuePanel
           controller={controller}
           tracks={visibleTracks}

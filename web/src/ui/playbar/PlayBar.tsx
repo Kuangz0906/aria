@@ -10,6 +10,7 @@ import type { WallTrack } from '../../wall/layout.ts';
 import { coverSourceUrl } from '../../wall/texture.ts';
 import { PLAYBACK_STATE_EVENT, isPlaybackState } from '../../playback/controller.ts';
 import type { PlaybackController, PlaybackState } from '../../playback/controller.ts';
+import { formatTime } from '../time.ts';
 import './playbar.css';
 
 const SEEK_STEP_MS = 5000;
@@ -25,13 +26,6 @@ const IDLE_STATE: PlaybackState = {
   queueIndex: -1,
   queueLength: 0,
 };
-
-function formatTime(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
 
 function ratioAt(element: HTMLElement, clientX: number): number {
   const rect = element.getBoundingClientRect();

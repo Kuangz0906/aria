@@ -13,6 +13,7 @@ import type {
 } from '../../playback/controller.ts';
 import type { WallTrack } from '../../wall/layout.ts';
 import { coverSourceUrl } from '../../wall/texture.ts';
+import { formatTime } from '../time.ts';
 import './queue-panel.css';
 
 const IDLE_STATE: PlaybackState = {
@@ -32,13 +33,6 @@ const EMPTY_QUEUE: PlaybackQueueSnapshot = {
   index: -1,
   revision: 0,
 };
-
-function formatTime(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
 
 function QueueCover({ track }: { track: WallTrack }) {
   const [failed, setFailed] = useState(false);
@@ -62,6 +56,76 @@ function QueueCover({ track }: { track: WallTrack }) {
   );
 }
 
+function QueueNowPlaying({
+  controller,
+  tracks,
+  queueTracks,
+}: {
+  controller: PlaybackController | null;
+  tracks: readonly WallTrack[];
+  queueTracks: readonly WallTrack[];
+}) {
+  const [state, setState] = useState<PlaybackState>(() => controller?.state() ?? IDLE_STATE);
+
+  useEffect(() => {
+    if (controller === null) {
+      setState(IDLE_STATE);
+      return undefined;
+    }
+    setState(controller.state());
+    const onState = (event: Event): void => {
+      if (!(event instanceof CustomEvent)) return;
+      const detail: unknown = event.detail;
+      if (isPlaybackState(detail)) setState(detail);
+    };
+    window.addEventListener(PLAYBACK_STATE_EVENT, onState);
+    return () => window.removeEventListener(PLAYBACK_STATE_EVENT, onState);
+  }, [controller]);
+
+  const currentTrack =
+    state.trackId === null
+      ? null
+      : (tracks.find((track) => track.id === state.trackId) ??
+        queueTracks.find((track) => track.id === state.trackId) ??
+        null);
+  const durationMs = state.durationMs;
+  const positionMs = Math.min(durationMs > 0 ? durationMs : 0, Math.max(0, state.positionMs));
+  const percent = durationMs > 0 ? (positionMs / durationMs) * 100 : 0;
+
+  return (
+    <section className="queue-panel__now" aria-label="正在播放">
+      <div className="queue-panel__now-main">
+        {currentTrack === null ? (
+          <span className="queue-panel__cover queue-panel__cover--empty" aria-hidden="true">
+            ♪
+          </span>
+        ) : (
+          <QueueCover track={currentTrack} />
+        )}
+        <div className="queue-panel__meta">
+          <span className="queue-panel__eyebrow">正在播放</span>
+          <div className="queue-panel__title">{currentTrack?.title ?? '未播放'}</div>
+          <div className="queue-panel__artist">{currentTrack?.artist ?? ''}</div>
+        </div>
+      </div>
+      <div className="queue-panel__timeline">
+        <span className="queue-panel__time queue-panel__current-time">{formatTime(positionMs)}</span>
+        <div
+          className="queue-panel__progress"
+          role="progressbar"
+          aria-label="队列播放进度"
+          aria-valuemin={0}
+          aria-valuemax={durationMs}
+          aria-valuenow={Math.round(positionMs)}
+        >
+          <span className="queue-panel__progress-fill" style={{ width: `${percent}%` }} />
+        </div>
+        <span className="queue-panel__time queue-panel__duration-time">{formatTime(durationMs)}</span>
+      </div>
+    </section>
+  );
+}
+
 export interface QueuePanelProps {
   controller: PlaybackController | null;
   tracks: readonly WallTrack[];
@@ -77,37 +141,23 @@ export function QueuePanel({
   onClose,
   accent = '',
 }: QueuePanelProps) {
-  const [state, setState] = useState<PlaybackState>(() => controller?.state() ?? IDLE_STATE);
   const [queue, setQueue] = useState<PlaybackQueueSnapshot>(
     () => controller?.queue() ?? EMPTY_QUEUE,
   );
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (controller === null) {
-      setState(IDLE_STATE);
-      setQueue(EMPTY_QUEUE);
-      return undefined;
-    }
-    setState(controller.state());
-    setQueue(controller.queue());
-    const onState = (event: Event): void => {
-      if (!(event instanceof CustomEvent)) return;
-      const detail: unknown = event.detail;
-      if (isPlaybackState(detail)) setState(detail);
-    };
+    if (!open) return undefined;
+    setQueue(controller?.queue() ?? EMPTY_QUEUE);
+    if (controller === null) return undefined;
     const onQueue = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
       if (isPlaybackQueueSnapshot(detail)) setQueue(detail);
     };
-    window.addEventListener(PLAYBACK_STATE_EVENT, onState);
     window.addEventListener(PLAYBACK_QUEUE_EVENT, onQueue);
-    return () => {
-      window.removeEventListener(PLAYBACK_STATE_EVENT, onState);
-      window.removeEventListener(PLAYBACK_QUEUE_EVENT, onQueue);
-    };
-  }, [controller]);
+    return () => window.removeEventListener(PLAYBACK_QUEUE_EVENT, onQueue);
+  }, [controller, open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -120,16 +170,6 @@ export function QueuePanel({
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const currentTrack =
-    state.trackId === null
-      ? null
-      : (tracks.find((track) => track.id === state.trackId) ??
-        queue.tracks.find((track) => track.id === state.trackId) ??
-        null);
-  const durationMs = state.durationMs;
-  const positionMs = Math.min(durationMs > 0 ? durationMs : 0, Math.max(0, state.positionMs));
-  const percent = durationMs > 0 ? (positionMs / durationMs) * 100 : 0;
 
   return (
     <aside
@@ -158,36 +198,7 @@ export function QueuePanel({
         </button>
       </header>
 
-      <section className="queue-panel__now" aria-label="正在播放">
-        <div className="queue-panel__now-main">
-          {currentTrack === null ? (
-            <span className="queue-panel__cover queue-panel__cover--empty" aria-hidden="true">
-              ♪
-            </span>
-          ) : (
-            <QueueCover track={currentTrack} />
-          )}
-          <div className="queue-panel__meta">
-            <span className="queue-panel__eyebrow">正在播放</span>
-            <div className="queue-panel__title">{currentTrack?.title ?? '未播放'}</div>
-            <div className="queue-panel__artist">{currentTrack?.artist ?? ''}</div>
-          </div>
-        </div>
-        <div className="queue-panel__timeline">
-          <span className="queue-panel__time queue-panel__current-time">{formatTime(positionMs)}</span>
-          <div
-            className="queue-panel__progress"
-            role="progressbar"
-            aria-label="队列播放进度"
-            aria-valuemin={0}
-            aria-valuemax={durationMs}
-            aria-valuenow={Math.round(positionMs)}
-          >
-            <span className="queue-panel__progress-fill" style={{ width: `${percent}%` }} />
-          </div>
-          <span className="queue-panel__time queue-panel__duration-time">{formatTime(durationMs)}</span>
-        </div>
-      </section>
+      <QueueNowPlaying controller={controller} tracks={tracks} queueTracks={queue.tracks} />
 
       <div className="queue-panel__body">
         {queue.tracks.length === 0 ? (
@@ -195,7 +206,7 @@ export function QueuePanel({
         ) : (
           <ol className="queue-panel__list" aria-label="当前播放队列">
             {queue.tracks.map((track, index) => {
-              const active = track.id === state.trackId;
+              const active = index === queue.index;
               return (
                 <li
                   key={track.id}

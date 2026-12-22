@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { FOCUS_CHANGE_EVENT, type FocusInfo } from '../../wall/scene.ts';
 import { PLAYBACK_STATE_EVENT, isPlaybackState } from '../../playback/controller.ts';
+import { formatTime } from '../time.ts';
 import './focusbar.css';
 
 export interface FocusBarProps {
@@ -10,7 +11,7 @@ export interface FocusBarProps {
 
 export function FocusBar({ accent = '' }: FocusBarProps) {
   const [focus, setFocus] = useState<FocusInfo>({ index: -1, title: '', artist: '' });
-  const [progress, setProgress] = useState(0);
+  const [timeline, setTimeline] = useState({ positionMs: 0, durationMs: 0 });
 
   useEffect(() => {
     const onChange = (event: Event): void => {
@@ -25,13 +26,19 @@ export function FocusBar({ accent = '' }: FocusBarProps) {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
       if (!isPlaybackState(detail)) return;
-      const percent =
-        detail.durationMs > 0 ? Math.round((detail.positionMs / detail.durationMs) * 100) : 0;
-      setProgress(Math.min(100, Math.max(0, percent)));
+      const durationMs = Math.max(0, detail.durationMs);
+      const positionMs = Math.min(durationMs, Math.max(0, detail.positionMs));
+      setTimeline({ positionMs, durationMs });
     };
     window.addEventListener(PLAYBACK_STATE_EVENT, onPlayback);
     return () => window.removeEventListener(PLAYBACK_STATE_EVENT, onPlayback);
   }, []);
+
+  const percent =
+    timeline.durationMs > 0
+      ? Math.min(100, Math.max(0, Math.round((timeline.positionMs / timeline.durationMs) * 100)))
+      : 0;
+  const timeText = `${formatTime(timeline.positionMs)} / ${formatTime(timeline.durationMs)}`;
 
   return (
     <div
@@ -45,11 +52,12 @@ export function FocusBar({ accent = '' }: FocusBarProps) {
         className="focusbar__progress"
         role="progressbar"
         aria-label="播放进度"
-        aria-valuenow={progress}
+        aria-valuenow={percent}
         aria-valuemin={0}
         aria-valuemax={100}
+        aria-valuetext={timeText}
       >
-        <span className="focusbar__progress-fill" style={{ width: `${progress}%` }} />
+        <span className="focusbar__progress-fill" style={{ width: `${percent}%` }} />
       </div>
     </div>
   );

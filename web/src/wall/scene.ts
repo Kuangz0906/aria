@@ -171,6 +171,7 @@ function injectStyle(): HTMLStyleElement {
     }
     .wall-card-menu__action:hover { background: rgb(255 255 255 / 0.11); }
     .wall-card-menu__action:focus-visible { outline: 2px solid #a9c6f5; outline-offset: 1px; }
+    .wall-card-menu__action[data-unplayable='true'] { opacity: 0.5; }
   `;
   document.head.appendChild(style);
   return style;
@@ -229,6 +230,7 @@ export function mountWall(
   cardMenu.hidden = true;
   const cardMenuTitle = document.createElement('div');
   cardMenuTitle.className = 'wall-card-menu__title';
+  cardMenuTitle.setAttribute('aria-hidden', 'true');
   const cardMenuAction = document.createElement('button');
   cardMenuAction.type = 'button';
   cardMenuAction.className = 'wall-card-menu__action';
@@ -237,6 +239,7 @@ export function mountWall(
   cardMenu.append(cardMenuTitle, cardMenuAction);
   container.appendChild(cardMenu);
   let cardMenuPick: Extract<WallPick, { kind: 'track' }> | null = null;
+  let cardMenuReturnFocus: HTMLElement | null = null;
 
   function countPlaceholders(): number {
     let count = 0;
@@ -508,7 +511,9 @@ export function mountWall(
 
   function onKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && cardMenuPick !== null) {
-      closeCardMenu();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeCardMenu(true);
       return;
     }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -546,10 +551,14 @@ export function mountWall(
     return pickInstance(layout, hits[0].instanceId);
   }
 
-  function closeCardMenu(): void {
+  function closeCardMenu(restoreFocus = false): void {
     if (cardMenuPick === null && cardMenu.hidden) return;
+    const shouldRestore = restoreFocus && cardMenu.contains(document.activeElement);
+    const returnFocus = cardMenuReturnFocus;
     cardMenuPick = null;
     cardMenu.hidden = true;
+    cardMenuReturnFocus = null;
+    if (shouldRestore) returnFocus?.focus({ preventScroll: true });
   }
 
   function onContextMenu(event: MouseEvent): void {
@@ -559,9 +568,14 @@ export function mountWall(
       return;
     }
     event.preventDefault();
+    if (cardMenu.hidden) {
+      cardMenuReturnFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     cardMenuPick = pick;
     cardMenuTitle.textContent = `${pick.track.title} · ${pick.track.artist}`;
     cardMenuAction.setAttribute('aria-label', `下一首播放：${pick.track.title}`);
+    cardMenuAction.dataset.unplayable = pick.track.playable === true ? 'false' : 'true';
     cardMenu.hidden = false;
     const menuRect = cardMenu.getBoundingClientRect();
     const left = Math.min(
@@ -574,6 +588,7 @@ export function mountWall(
     );
     cardMenu.style.left = `${left}px`;
     cardMenu.style.top = `${top}px`;
+    cardMenuAction.focus({ preventScroll: true });
   }
 
   function onWindowPointerDown(event: PointerEvent): void {
@@ -584,7 +599,7 @@ export function mountWall(
 
   function onCardMenuAction(): void {
     if (cardMenuPick !== null) options.onPlayNext?.(cardMenuPick);
-    closeCardMenu();
+    closeCardMenu(true);
   }
 
   rebuildTracks(initialTracks, true);
