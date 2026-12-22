@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   DRAG_THRESHOLD_PX,
   ROAM_COLUMNS_PER_VIEWPORT,
-  ROAM_FOCUS_RAMP_MS,
   ROAM_MAX_COLUMNS_PER_SECOND,
   ROAM_SPRING_OMEGA,
   clampRoamVelocity,
@@ -12,7 +11,6 @@ import {
   normalizeWheelPixels,
   predictedRoamColumns,
   releaseColumnVelocity,
-  roamFocusWeight,
   roamRadiansPerPixel,
   stepRoamSpring,
   wheelAxisPixels,
@@ -223,28 +221,5 @@ describe('critical spring settle', () => {
       velocity: 0,
       settled: true,
     });
-  });
-});
-
-describe('focus handoff inside the spring', () => {
-  it('ramps smoothly from zero to one and clamps outside the duration', () => {
-    expect(roamFocusWeight(0)).toBe(0);
-    expect(roamFocusWeight(-10)).toBe(0);
-    expect(roamFocusWeight(Number.NaN)).toBe(0);
-    expect(roamFocusWeight(ROAM_FOCUS_RAMP_MS / 2)).toBeCloseTo(0.5, 10);
-    expect(roamFocusWeight(ROAM_FOCUS_RAMP_MS)).toBe(1);
-    expect(roamFocusWeight(ROAM_FOCUS_RAMP_MS * 2)).toBe(1);
-    expect(roamFocusWeight(10, 0)).toBe(1);
-  });
-
-  it('is monotonic and continuous across the ramp', () => {
-    let previous = 0;
-    for (let sample = 1; sample <= 60; sample += 1) {
-      const weight = roamFocusWeight((ROAM_FOCUS_RAMP_MS * sample) / 60);
-      expect(weight).toBeGreaterThanOrEqual(previous);
-      expect(weight - previous).toBeLessThan(0.04);
-      previous = weight;
-    }
-    expect(previous).toBe(1);
   });
 });

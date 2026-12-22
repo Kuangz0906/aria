@@ -52,7 +52,6 @@ async function readState(page) {
       transitionProgress: wall?.transitionProgress ?? 0,
       roamPhase: wall?.roamPhase ?? 'idle',
       roamTargetIndex: wall?.roamTargetIndex ?? null,
-      roamFocusWeight: wall?.roamFocusWeight ?? 0,
       roamVelocity: wall?.roamVelocity ?? 0,
       events: globalThis.window.__roamEvents?.length ?? 0,
     };
@@ -89,7 +88,26 @@ async function installEvents(page) {
   });
 }
 
-async function waitForSettle(page, minEvents) {
+async function waitForRoamSettle(page, minEvents) {
+  await page.waitForFunction(
+    (expected) => {
+      const wall = globalThis.window.__wallProbe;
+      const events = globalThis.window.__roamEvents?.length ?? 0;
+      return (
+        events >= expected &&
+        wall?.transitioning === false &&
+        wall?.transitionProgress === 1 &&
+        wall?.roamPhase === 'idle' &&
+        wall?.focusOutlined === false &&
+        wall?.focusVisible === true
+      );
+    },
+    minEvents,
+    { timeout: 6_000, polling: 25 },
+  );
+}
+
+async function waitForFocusSettle(page, minEvents) {
   await page.waitForFunction(
     (expected) => {
       const wall = globalThis.window.__wallProbe;
@@ -200,7 +218,11 @@ async function run() {
     noTrackSettle: null,
     reducedMotion: null,
     consoleErrors: [],
-    evidence: ['artifacts/wall-roam.png', 'artifacts/wall-roam-drag.png'],
+    evidence: [
+      'artifacts/wall-roam.png',
+      'artifacts/wall-roam-drag.png',
+      'artifacts/wall-roam-click.png',
+    ],
     evidenceExists: false,
   };
   let browser;
@@ -239,7 +261,7 @@ async function run() {
           at,
           angle: wall?.angle ?? null,
           phase: wall?.roamPhase ?? 'idle',
-          weight: wall?.roamFocusWeight ?? 0,
+          focusOutlined: wall?.focusOutlined ?? false,
           velocity: wall?.roamVelocity ?? 0,
           transitioning: wall?.transitioning ?? false,
         });
@@ -263,7 +285,7 @@ async function run() {
     const release = await readState(page);
     await page.waitForTimeout(90);
     const coasting = await readState(page);
-    await waitForSettle(page, beforeDrag.events + 1);
+    await waitForRoamSettle(page, beforeDrag.events + 1);
     const afterFling = await readState(page);
     await page.waitForTimeout(180);
     const afterFlingWait = await readState(page);
@@ -273,13 +295,7 @@ async function run() {
       const settling = trace.frames.filter((frame) => frame.phase === 'settling');
       return {
         settlingFrames: settling.length,
-        sawFocusRamp: settling.some((frame) => frame.weight > 0.05 && frame.weight < 0.95),
-        sawMovingFocusRamp: settling.some(
-          (frame) =>
-            frame.weight > 0.05 &&
-            frame.weight < 0.95 &&
-            Math.abs(frame.velocity) > 0.05,
-        ),
+        allUnfocused: settling.every((frame) => frame.focusOutlined === false),
         allTransitionsOff: settling.every((frame) => frame.transitioning === false),
       };
     });
@@ -299,13 +315,16 @@ async function run() {
       focusUnchangedDuringDrag: duringDrag.focusIndex === beforeDrag.focusIndex,
       eventsDuringDrag: duringDrag.events - beforeDrag.events,
       inertiaAfterRelease: afterFling.angle > release.angle,
-      focusSettled: afterFling.focusOutlined && afterFling.focusVisible,
+      focusParkedAfterRelease: afterFling.focusOutlined === false && afterFling.focusVisible === true,
       focusEventsAfterRelease: afterFling.events - beforeDrag.events,
       magneticSettling:
         release.roamPhase === 'settling' &&
         coasting.roamPhase === 'settling' &&
         coasting.transitioning === false,
-      springFocusRamp: flingTrace.sawFocusRamp && flingTrace.sawMovingFocusRamp,
+      noFocusDuringSettle:
+        flingTrace.settlingFrames >= 3 &&
+        flingTrace.allUnfocused &&
+        flingTrace.allTransitionsOff,
       noTransitionDuringSpring:
         flingTrace.settlingFrames >= 3 && flingTrace.allTransitionsOff,
       finalPhaseIdle: afterFling.roamPhase === 'idle' && afterFling.roamTargetIndex === null,
@@ -349,7 +368,7 @@ async function run() {
     });
     const duringSustained = await readState(page);
     await page.mouse.up();
-    await waitForSettle(page, beforeSustained.events + 1);
+    await waitForRoamSettle(page, beforeSustained.events + 1);
     const afterSustained = await readState(page);
     result.sustainedDrag = {
       frames: frameReport.frames,
@@ -361,7 +380,8 @@ async function run() {
       changedDuringDrag: duringSustained.angle !== beforeSustained.angle,
       focusClearedDuringDrag: duringSustained.focusOutlined === false,
       draggingPhase: duringSustained.roamPhase === 'drag',
-      focusSettled: afterSustained.focusOutlined && afterSustained.focusVisible,
+      focusParkedAfterRelease:
+        afterSustained.focusOutlined === false && afterSustained.focusVisible === true,
       focusEvents: afterSustained.events - beforeSustained.events,
       finalPhaseIdle: afterSustained.roamPhase === 'idle',
     };
@@ -379,7 +399,7 @@ async function run() {
     await page.evaluate(() => {
       globalThis.window.dispatchEvent(new Event('blur'));
     });
-    await waitForSettle(page, beforeBlur.events + 1);
+    await waitForRoamSettle(page, beforeBlur.events + 1);
     const afterBlur = await readState(page);
     await page.mouse.up();
     await page.waitForTimeout(180);
@@ -389,8 +409,10 @@ async function run() {
       focusClearedDuringDrag:
         duringBlur.focusOutlined === false && duringBlur.transitioning === false,
       events: afterBlur.events - beforeBlur.events,
-      focusSettled:
-        afterBlur.focusOutlined && afterBlur.focusVisible && afterBlur.transitioning === false,
+      focusParked:
+        afterBlur.focusOutlined === false &&
+        afterBlur.focusVisible === true &&
+        afterBlur.transitioning === false,
       stableAfterRelease:
         afterBlurRelease.angle === afterBlur.angle &&
         afterBlurRelease.focusIndex === afterBlur.focusIndex &&
@@ -425,7 +447,7 @@ async function run() {
     await page.waitForTimeout(60);
     const afterForeignPointer = await readState(page);
     await page.mouse.up();
-    await waitForSettle(page, beforeForeignPointer.events + 1);
+    await waitForRoamSettle(page, beforeForeignPointer.events + 1);
     const afterForeignSettle = await readState(page);
     result.foreignPointerCancel = {
       ignoredDuringDrag:
@@ -436,8 +458,8 @@ async function run() {
         afterForeignPointer.events === duringForeignPointer.events,
       settledOnPrimaryRelease:
         afterForeignSettle.events === beforeForeignPointer.events + 1 &&
-        afterForeignSettle.focusOutlined &&
-        afterForeignSettle.focusVisible &&
+        afterForeignSettle.focusOutlined === false &&
+        afterForeignSettle.focusVisible === true &&
         afterForeignSettle.transitioning === false &&
         afterForeignSettle.roamPhase === 'idle',
     };
@@ -464,7 +486,7 @@ async function run() {
         }),
       );
     }, finalPointerId);
-    await waitForSettle(page, beforeFinalStep.events + 1);
+    await waitForRoamSettle(page, beforeFinalStep.events + 1);
     const afterFinalStep = await readState(page);
     await page.mouse.up();
     const beforeColumn = Math.floor((beforeFinalStep.focusIndex ?? 0) / 5);
@@ -476,20 +498,25 @@ async function run() {
       matched: afterFinalStep.focusIndex === expectedFinalIndex,
     };
 
-    // A move below the five pixel threshold stays a click and keeps the current focus while moving.
+    // A move below the five pixel threshold stays a click: the pressed wall
+    // remains unfocused until release, then the clicked card enlarges once.
+    const tapTarget = await findClickableLabel(page, -1, 0);
+    if (tapTarget === null) throw new Error('no visible card label found for tap test');
     const beforeTap = await readState(page);
-    await page.mouse.move(640, 400);
+    await page.mouse.move(tapTarget.x + 3, tapTarget.y);
     await page.mouse.down();
-    await page.mouse.move(637, 400);
+    await page.mouse.move(tapTarget.x, tapTarget.y);
     const midTap = await readState(page);
     await page.mouse.up();
-    await page.waitForTimeout(40);
+    await waitForFocusSettle(page, beforeTap.events + 1);
     const afterTap = await readState(page);
     result.tap = {
+      targetIndex: tapTarget.index,
       events: afterTap.events - beforeTap.events,
-      stayedFocusedDuringMove: midTap.focusOutlined && midTap.transitioning === false,
+      stayedUnfocusedDuringMove:
+        midTap.focusOutlined === false && midTap.transitioning === false,
       focusIndex: afterTap.focusIndex,
-      focusIndexUnchanged: afterTap.focusIndex === beforeTap.focusIndex,
+      focusIndexMatchesTarget: afterTap.focusIndex === tapTarget.index,
       focusOutlined: afterTap.focusOutlined,
       stayedIdle: midTap.roamPhase === 'idle' && afterTap.roamPhase === 'idle',
     };
@@ -515,7 +542,7 @@ async function run() {
     });
     await page.mouse.click(target.x, target.y);
     const clicked = await readState(page);
-    await waitForSettle(page, beforeClick.events + 1);
+    await waitForFocusSettle(page, beforeClick.events + 1);
     const afterClick = await readState(page);
     await page.waitForTimeout(180);
     const afterClickWait = await readState(page);
@@ -541,6 +568,7 @@ async function run() {
         afterClickWait.events === afterClick.events &&
         !afterClickWait.transitioning,
     };
+    await page.screenshot({ path: join(artifactsDir, 'wall-roam-click.png') });
 
     // Arrow keys belong to the focused control or an open dialog; only plain
     // wall navigation should change the album focus.
@@ -594,7 +622,7 @@ async function run() {
     const afterPlainArrow = await readState(page);
     await page.evaluate(() => document.querySelector('#wall-roam-key-dialog')?.remove());
     const expectedKeyboardIndex = Math.min(1999, (beforeKeyboard.focusIndex ?? 0) + 1);
-    await waitForSettle(page, beforeKeyboard.events + 1);
+    await waitForFocusSettle(page, beforeKeyboard.events + 1);
     const afterKeyboardSettle = await readState(page);
     result.keyboardOwnership = {
       inputOwnsArrow:
@@ -632,7 +660,7 @@ async function run() {
     const heldBeforeKey = await readState(page);
     await page.keyboard.press('ArrowRight');
     const keyDuringHeldPress = await readState(page);
-    await waitForSettle(page, beforePendingKey.events + 1);
+    await waitForFocusSettle(page, beforePendingKey.events + 1);
     const settledHeldKey = await readState(page);
     await page.mouse.up();
     await page.waitForTimeout(100);
@@ -709,7 +737,7 @@ async function run() {
       await page.waitForTimeout(12);
     }
     await page.mouse.up();
-    await waitForSettle(page, beforeInterrupt.events + 1);
+    await waitForRoamSettle(page, beforeInterrupt.events + 1);
     const afterInterrupt = await readState(page);
     result.interrupt = {
       wasSettling: settlingBeforeGrab.roamPhase === 'settling',
@@ -721,7 +749,8 @@ async function run() {
         held.transitioning === false,
       eventsWhileHeld: held.events - beforeInterrupt.events,
       focusEvents: afterInterrupt.events - beforeInterrupt.events,
-      focusSettled: afterInterrupt.focusOutlined && afterInterrupt.focusVisible,
+      focusParked:
+        afterInterrupt.focusOutlined === false && afterInterrupt.focusVisible === true,
       finalPhaseIdle: afterInterrupt.roamPhase === 'idle',
     };
 
@@ -730,7 +759,7 @@ async function run() {
     await page.mouse.move(640, 400);
     await page.mouse.wheel(800, 0);
     const immediateWheelX = await readState(page);
-    await waitForSettle(page, beforeWheelX.events + 1);
+    await waitForRoamSettle(page, beforeWheelX.events + 1);
     const afterWheelX = await readState(page);
     result.wheelHorizontal = {
       beforeAngle: beforeWheelX.angle,
@@ -739,7 +768,8 @@ async function run() {
       turned: afterWheelX.angle > beforeWheelX.angle,
       inertiaAfterWheel: afterWheelX.angle > immediateWheelX.angle,
       focusEvents: afterWheelX.events - beforeWheelX.events,
-      focusSettled: afterWheelX.focusOutlined && afterWheelX.focusVisible,
+      focusParked:
+        afterWheelX.focusOutlined === false && afterWheelX.focusVisible === true,
       magneticSettling: immediateWheelX.roamPhase === 'settling',
       finalPhaseIdle: afterWheelX.roamPhase === 'idle',
     };
@@ -747,7 +777,7 @@ async function run() {
     const beforeWheelY = await readState(page);
     await page.mouse.wheel(0, 800);
     const immediateWheelY = await readState(page);
-    await waitForSettle(page, beforeWheelY.events + 1);
+    await waitForRoamSettle(page, beforeWheelY.events + 1);
     const afterWheelY = await readState(page);
     result.wheelVertical = {
       beforeAngle: beforeWheelY.angle,
@@ -756,7 +786,8 @@ async function run() {
       turned: afterWheelY.angle > beforeWheelY.angle,
       inertiaAfterWheel: afterWheelY.angle > immediateWheelY.angle,
       focusEvents: afterWheelY.events - beforeWheelY.events,
-      focusSettled: afterWheelY.focusOutlined && afterWheelY.focusVisible,
+      focusParked:
+        afterWheelY.focusOutlined === false && afterWheelY.focusVisible === true,
       magneticSettling: immediateWheelY.roamPhase === 'settling',
       finalPhaseIdle: afterWheelY.roamPhase === 'idle',
     };
@@ -769,7 +800,7 @@ async function run() {
     const heldBeforeWheel = await readState(page);
     await page.mouse.wheel(360, 0);
     const wheelDuringHeldPress = await readState(page);
-    await waitForSettle(page, beforePendingClick.events + 1);
+    await waitForRoamSettle(page, beforePendingClick.events + 1);
     const settledHeldWheel = await readState(page);
     await page.mouse.up();
     await page.waitForTimeout(100);
@@ -781,8 +812,8 @@ async function run() {
       wheelEvents: settledHeldWheel.events - beforePendingClick.events,
       wheelSettled:
         settledHeldWheel.roamPhase === 'idle' &&
-        settledHeldWheel.focusOutlined &&
-        settledHeldWheel.focusVisible,
+        settledHeldWheel.focusOutlined === false &&
+        settledHeldWheel.focusVisible === true,
       releaseAddedNoEvent: afterPendingClickRelease.events === settledHeldWheel.events,
       releaseKeptFocus:
         afterPendingClickRelease.focusIndex === settledHeldWheel.focusIndex &&
@@ -792,7 +823,8 @@ async function run() {
     await page.screenshot({ path: join(artifactsDir, 'wall-roam.png') });
     result.evidenceExists =
       existsSync(join(artifactsDir, 'wall-roam.png')) &&
-      existsSync(join(artifactsDir, 'wall-roam-drag.png'));
+      existsSync(join(artifactsDir, 'wall-roam-drag.png')) &&
+      existsSync(join(artifactsDir, 'wall-roam-click.png'));
 
     // A preference change during an existing focus transition completes the
     // target immediately instead of waiting for another mount.
@@ -856,7 +888,7 @@ async function run() {
         return (
           wall?.roamPhase === 'idle' &&
           wall.transitioning === false &&
-          wall.focusOutlined === true &&
+          wall.focusOutlined === false &&
           wall.focusVisible === true &&
           events === expectedEvents
         );
@@ -872,8 +904,8 @@ async function run() {
       completedImmediately:
         afterDynamicMagnetic.roamPhase === 'idle' &&
         afterDynamicMagnetic.transitioning === false &&
-        afterDynamicMagnetic.focusOutlined &&
-        afterDynamicMagnetic.focusVisible,
+        afterDynamicMagnetic.focusOutlined === false &&
+        afterDynamicMagnetic.focusVisible === true,
     };
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
@@ -902,7 +934,6 @@ async function run() {
       noFillFocus:
         releasedNoTrackDrag.focusOutlined === false &&
         releasedNoTrackDrag.focusVisible === true &&
-        releasedNoTrackDrag.roamFocusWeight === 0 &&
         releasedNoTrackDrag.roamTargetIndex === null,
       focusEvents: releasedNoTrackDrag.events - beforeNoTrackDrag.events,
       stable:
@@ -938,9 +969,9 @@ async function run() {
       changedDuringDrag: duringReduced.angle !== beforeReduced.angle,
       draggingPhase: duringReduced.roamPhase === 'drag',
       noInertia: afterReduced.angle === releasedReduced.angle,
-      focusedImmediately:
-        releasedReduced.focusOutlined &&
-        releasedReduced.focusVisible &&
+      parkedImmediately:
+        releasedReduced.focusOutlined === false &&
+        releasedReduced.focusVisible === true &&
         releasedReduced.transitioning === false,
       focusEvents: afterReduced.events - beforeReduced.events,
       noSpring:
@@ -953,17 +984,17 @@ async function run() {
       result.fling.focusUnchangedDuringDrag &&
       result.fling.eventsDuringDrag === 0 &&
       result.fling.inertiaAfterRelease &&
-      result.fling.focusSettled &&
+      result.fling.focusParkedAfterRelease &&
       result.fling.focusEventsAfterRelease === 1 &&
       result.fling.magneticSettling &&
-      result.fling.springFocusRamp &&
+      result.fling.noFocusDuringSettle &&
       result.fling.noTransitionDuringSpring &&
       result.fling.finalPhaseIdle &&
       result.fling.stableAfterSettle &&
       result.sustainedDrag.changedDuringDrag &&
       result.sustainedDrag.focusClearedDuringDrag &&
       result.sustainedDrag.draggingPhase &&
-      result.sustainedDrag.focusSettled &&
+      result.sustainedDrag.focusParkedAfterRelease &&
       result.sustainedDrag.focusEvents === 1 &&
       result.sustainedDrag.finalPhaseIdle &&
       result.sustainedDrag.fps !== null &&
@@ -971,14 +1002,14 @@ async function run() {
       result.blurCancel.changedDuringDrag &&
       result.blurCancel.focusClearedDuringDrag &&
       result.blurCancel.events === 1 &&
-      result.blurCancel.focusSettled &&
+      result.blurCancel.focusParked &&
       result.blurCancel.stableAfterRelease &&
       result.foreignPointerCancel.ignoredDuringDrag &&
       result.foreignPointerCancel.settledOnPrimaryRelease &&
       result.finalReleaseStep.matched &&
       result.tap.events === 1 &&
-      result.tap.stayedFocusedDuringMove &&
-      result.tap.focusIndexUnchanged &&
+      result.tap.stayedUnfocusedDuringMove &&
+      result.tap.focusIndexMatchesTarget &&
       result.tap.focusOutlined &&
       result.tap.stayedIdle &&
       result.cardClick.focusIndex === result.cardClick.targetIndex &&
@@ -1012,18 +1043,18 @@ async function run() {
       result.interrupt.frozenWhileHeld &&
       result.interrupt.eventsWhileHeld === 0 &&
       result.interrupt.focusEvents === 1 &&
-      result.interrupt.focusSettled &&
+      result.interrupt.focusParked &&
       result.interrupt.finalPhaseIdle &&
       result.wheelHorizontal.turned &&
       result.wheelHorizontal.inertiaAfterWheel &&
       result.wheelHorizontal.focusEvents === 1 &&
-      result.wheelHorizontal.focusSettled &&
+      result.wheelHorizontal.focusParked &&
       result.wheelHorizontal.magneticSettling &&
       result.wheelHorizontal.finalPhaseIdle &&
       result.wheelVertical.turned &&
       result.wheelVertical.inertiaAfterWheel &&
       result.wheelVertical.focusEvents === 1 &&
-      result.wheelVertical.focusSettled &&
+      result.wheelVertical.focusParked &&
       result.wheelVertical.magneticSettling &&
       result.wheelVertical.finalPhaseIdle &&
       result.pendingClickCanceledByWheel.heldBeforeWheel &&
@@ -1044,7 +1075,7 @@ async function run() {
       result.reducedMotion.changedDuringDrag &&
       result.reducedMotion.draggingPhase &&
       result.reducedMotion.noInertia &&
-      result.reducedMotion.focusedImmediately &&
+      result.reducedMotion.parkedImmediately &&
       result.reducedMotion.focusEvents === 1 &&
       result.reducedMotion.noSpring &&
       result.consoleErrors.length === 0 &&

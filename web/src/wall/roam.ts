@@ -5,9 +5,6 @@ export const ROAM_MAX_COLUMNS_PER_SECOND = 16;
 export const ROAM_SPRING_OMEGA = 7.5;
 export const ROAM_SPRING_STOP_COLUMNS = 0.004;
 export const ROAM_SPRING_STOP_COLUMNS_PER_SECOND = 0.05;
-export const ROAM_FOCUS_START_COLUMNS = 0.55;
-export const ROAM_FOCUS_START_COLUMNS_PER_SECOND = 0.9;
-export const ROAM_FOCUS_RAMP_MS = 280;
 export const WHEEL_LINE_PX = 16;
 export const WHEEL_PAGE_PX = 800;
 export const RELEASE_WINDOW_MS = 90;
@@ -163,14 +160,4 @@ export function stepRoamSpring(
     velocity: nextVelocity,
     settled: false,
   };
-}
-
-export function roamFocusWeight(
-  elapsedMs: number,
-  durationMs = ROAM_FOCUS_RAMP_MS,
-): number {
-  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return 0;
-  if (!Number.isFinite(durationMs) || durationMs <= 0) return 1;
-  const amount = Math.min(1, elapsedMs / durationMs);
-  return amount * amount * (3 - 2 * amount);
 }
