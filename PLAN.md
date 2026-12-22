@@ -379,13 +379,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S24 筛选、排序与动画重排
 
-- [ ] 依赖：S23、S41、S43。分支 `s24/filter-relayout`，自 `main`。
-- [ ] 只改：`web/src/ui/topbar/**`、`web/src/state/library.ts`、`web/src/wall/layout.ts`
-- [ ] 唯一改动：顶栏筛选"全部、QQ 音乐、网易云、某个歌单"。排序分"按歌单分组"和"按歌名"。"隐藏不可播放歌曲"的开关默认开。切换时墙面在 800 毫秒内动画重排，播放队列同步更新。
-- [ ] 可见结果：切到某个歌单，墙上只剩该歌单的歌，队列随之变化。
-- [ ] 单元：筛选与排序的选择器是纯函数，断言"无残留卡片"。
-- [ ] 实机：每个筛选项各切一次。墙上卡片数与集合等于选择器结果，队列同步。不可播放的歌在默认设置下不出现。
-- [ ] 性能：指标是重排动画的时长和期间的帧率。探针是 `probe app --scenario refilter`。基线是无动画时的重排耗时。失败线是大于 800 毫秒，或期间低于 55 FPS。
+- [x] 依赖：S23、S41、S43。分支 `s24/filter-relayout`，自 `main`。
+- [x] 只改：`web/src/ui/topbar/**`、`web/src/state/library.ts`、`web/src/wall/layout.ts`
+- [x] 唯一改动：顶栏筛选"全部、QQ 音乐、网易云、某个歌单"。排序分"按歌单分组"和"按歌名"。"隐藏不可播放歌曲"的开关默认开。切换时墙面在 800 毫秒内动画重排，播放队列同步更新。
+- [x] 可见结果：切到某个歌单，墙上只剩该歌单的歌，队列随之变化。
+- [x] 单元：筛选与排序的选择器是纯函数，断言"无残留卡片"。
+- [x] 实机：每个筛选项各切一次。墙上卡片数与集合等于选择器结果，队列同步。不可播放的歌在默认设置下不出现。
+- [x] 性能：指标是重排动画的时长和期间的帧率。探针是 `probe app --scenario refilter`。基线是无动画时的重排耗时。失败线是大于 800 毫秒，或期间低于 55 FPS。
+- 证据（2026-12-22）：提交 `05a8e21`（复制歌单归属、纯选择器 `selectWallTracks`、store 同步派生与队列范围同步）、`eed19a7`（原生顶栏筛选/排序/隐藏控件）、`f944c5b`（按曲目 ID 的 720ms 三次缓出重排、保留/新增起点、交互与减少动态取消、重排期暂停封面/高清/hero 加载、`focusWeights` 与标签比例随动）、`b5cb4bb`（`wall-refilter.mjs` 实机证明）、`5cb7395`（接口契约与验证 skill 文档），本提交记录证据；分支 `s24/filter-relayout` 停在评审门，未合并 `main`。越界文件（不在原"只改"清单）：`web/src/App.tsx` 与 `web/src/app.css`（`setScope` 接线、动画 `setTracks`、顶栏控件挂载与样式）、`web/src/wall/data.ts` 与其单测（`playlistIds`/`playlistOrders` 复制与校验）、`web/src/wall/scene.ts`（`setTracks(tracks, {animate})` 默认即时、重排状态机、探针字段、hero/加载暂停与焦点权重修复）、`web/src/wall/cards.ts`（着色器卡片角跟随重排、标签比例）、`web/src/wall/labels.ts`（标签位姿/缩放与稳定 `data-track-id`）、`web/src/wall/texture.ts`、`web/src/wall/__fixtures__/tracks.ts` 与 `layout.test.ts`/`data.test.ts`/`load-queue.test.ts`/`pick.test.ts`、新增 `web/src/wall/reflow.ts` 与 `refilter.test.ts`/`reflow.test.ts`、`web/src/playback/controller.ts` 与 `queue.test.ts`/`controller.test.ts`（空闲时也重建并派发队列、当前曲目被筛掉时停止并采用新范围）、`docs/interfaces/**`、项目验证 skill（新增 `wall-refilter.mjs`、`features/wall-filter-relayout.md`、`artifacts/wall-refilter.png`，更新 `wall-live.mjs`/`verify.mjs`、特性与接口文档）。实现：复制 `playlistIds`/`playlistOrders` 后由纯函数 `selectWallTracks` 处理平台/歌单筛选、`zh-CN` 数字歌名排序、歌单分组与不可播放隐藏，store 三个 setter 同步重算；顶栏原生 `select`、`aria-pressed` 按钮组与默认勾选的 `checkbox`；`setTracks` 默认立即以保持既有调用语义，实时曲库传 `{ animate: true }`，重排从请求入口计时用 720ms 三次缓出按曲目 ID 从旧位姿插值，新卡在目标附近缩至 0.84 进入，焦点优先按 ID 保留否则落最近可用列，指针/滚轮/键盘/`setFocus`/`setAngle`/减少动态/再次重建均取消并精确落终态。评审自查修复两处：动画重建后未赋 `focusWeights = nextFocusWeights` 导致放大卡与轮廓丢失；重排期间基础/高清/hero 加载未暂停，均在 `wall-refilter.mjs` 复跑通过。单元：`npm run check` 退出 0（Vitest 422 通过 / 10 跳过，共 42 个文件通过 / 1 跳过，Python 82，Node 28，typecheck 与 lint 通过）；新增 `refilter.test.ts`（筛选、排序、隐藏、稳定、空结果与无残留卡）、`reflow.test.ts`（720ms 缓动、保留/新增起点、最短角插值、比例）、`LibraryControls.test.ts`、`library.test.ts`（同步派生与控件状态保留）与播放控制器队列范围用例。实机：`wall-refilter.mjs` 在隔离端口 `5294/8894` 用 2000 首双平台桩、两个歌单与周期性不可播放歌曲跑 11 个动作（全部筛选、两种排序、隐藏开关、末尾标题排序歌单），`ok: true`，`maxWallMs: 770`、`maxLastReflowMs: 735`、`reflowDurationMs: 720`、`minFps: 67.79`、`minProbeFps: 69.17`、`heroPaused: true`、`focusPresent: true`、`consoleErrors: []`，每个动作的完整 `trackIds` 顺序、卡片/补位计数、可见标签 ID、空闲队列长度、焦点轮廓全部吻合；截图 `artifacts/wall-refilter.png` 显示落定墙面与放大的描边焦点卡。回归（均已通过、控制台错误 0）：`wall-live.mjs`（5295/8895，曲库 3、墙体 2、补位 118，默认隐藏 1 首不可播放）、`wall-hd.mjs`（5297/8897，基础 102 / 高清 46 / 焦点前景 45，拖拽 69 帧 / 931ms = 74.15 FPS，hero 索引 2）、`verify.mjs app --scenario click-to-sound`（5298/8898，10 张卡，p95 230ms，不可播放路径保持）、`playbar`（空闲队列已填充故上下一首启用，seek p95 11ms）、`modes-quality`、`wall-roam.mjs`（5299/8899，持续拖拽 136.73 FPS）、`focus-animation`（20/20，最长 527ms，141.1 FPS，可见性失败 0）；`wall-live.mjs` 与 `verify.mjs` 的旧夹具相应改为开启"隐藏不可播放"以保留原有不可播放/播放条覆盖。性能：计划中的 `probe app --scenario refilter` 命令行仍未实现，由真实浏览器脚本 `wall-refilter.mjs` 经 `window.__wallProbe` 取同一组指标；基线为无动画时逐动作即时重建的 `buildMs` 约 59.6–138.5ms，动画动作从操作到完成墙钟均 ≤770ms（失败线 800ms），重排期最低实测帧率 67.79 / 探针口径 69.17 FPS（失败线 55）。评审门：尚未经操作者过目，分支未合并。
 - 评审门：新交互，合并前操作者过目。
 - pstack：Feature。
 
