@@ -49,6 +49,7 @@ export function App() {
   const loadWall = useLibraryStore((state) => state.loadWall);
   const probeRef = useRef<WallProbe | null>(null);
   const appliedTracksRef = useRef<readonly WallTrack[] | null>(null);
+  const syncedPlaybackTrackRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearNotice = useCallback(() => {
@@ -100,7 +101,12 @@ export function App() {
       }
       clearNotice();
       setPlayingTrackId(detail.trackId);
-      if (detail.trackId === null) return;
+      if (detail.trackId === null) {
+        syncedPlaybackTrackRef.current = null;
+        return;
+      }
+      if (syncedPlaybackTrackRef.current === detail.trackId) return;
+      syncedPlaybackTrackRef.current = detail.trackId;
       const probe = probeRef.current;
       if (probe === null) return;
       const index = visibleTracks.findIndex((track) => track.id === detail.trackId);

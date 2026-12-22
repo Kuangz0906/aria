@@ -45,7 +45,7 @@ describe('focus interpolation', () => {
     expect(focusAngleAt(Math.PI * 1.9, Math.PI * 0.1, 0.5)).toBeCloseTo(Math.PI * 2, 10);
   });
 
-  it('cross-fades old and new focus weights without mutating the input', () => {
+  it('hands focus over without two enlarged cards overlapping', () => {
     const from = new Map([
       [1, 1],
       [2, 0.4],
@@ -56,10 +56,11 @@ describe('focus interpolation', () => {
       [2, 0.4],
     ]);
     expect([...settleFocusWeights(from, 3, 0.25)]).toEqual([
-      [1, 0.75],
-      [2, 0.30000000000000004],
-      [3, 0.25],
+      [1, 0.5],
+      [2, 0.2],
     ]);
+    expect([...settleFocusWeights(from, 3, 0.5)]).toEqual([]);
+    expect([...settleFocusWeights(from, 3, 0.75)]).toEqual([[3, 0.5]]);
     expect([...settleFocusWeights(from, 3, 1)]).toEqual([[3, 1]]);
     expect([...from]).toEqual([
       [1, 1],

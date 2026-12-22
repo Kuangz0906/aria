@@ -78,15 +78,9 @@ export function instanceMatrix(pose: WallPose, distance: number, heightOffset = 
   return new THREE.Matrix4().compose(position, quaternion, new THREE.Vector3(scale, scale, scale));
 }
 
-export interface RippleUniforms {
-  center: THREE.Vector3;
-  time: { value: number };
-}
-
 export interface WallCards {
   group: THREE.Group;
   mesh: THREE.InstancedMesh;
-  ripple: RippleUniforms;
   cover: {
     uvOffset: Float32Array;
     uvScale: Float32Array;
@@ -99,27 +93,11 @@ export interface WallCards {
 }
 
 export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCards {
-  const ripple: RippleUniforms = {
-    center: new THREE.Vector3(1e6, 1e6, 1e6),
-    time: { value: 100 },
-  };
   const brightness = createBrightnessUniforms({ fadeDistance: layout.angularStep * 6 });
   const geometry = new THREE.BoxGeometry(layout.cardWidth, layout.cardHeight, CARD_DEPTH);
   geometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
   const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uRippleCenter = { value: ripple.center };
-    shader.uniforms.uRippleTime = ripple.time;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uRippleCenter;\nuniform float uRippleTime;')
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-         vec4 rippleWorld = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-         float rippleDistance = distance(rippleWorld.xz, uRippleCenter.xz);
-         float rippleWave = sin(rippleDistance * 6.0 - uRippleTime * 10.0) * exp(-rippleDistance * 0.6) * exp(-uRippleTime * 1.4);
-         transformed += vec3(0.0, 0.0, rippleWave * 0.12);`,
-      );
     injectCardBrightness(shader, brightness);
   };
   const cards = new THREE.InstancedMesh(geometry, material, layout.poses.length);
@@ -201,14 +179,12 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   if (cards.instanceColor !== null) cards.instanceColor.needsUpdate = true;
   if (notes.instanceColor !== null) notes.instanceColor.needsUpdate = true;
 
-  const outlines = Array.from({ length: 4 }, () =>
-    createFocusOutline(layout.cardWidth, layout.cardHeight),
-  );
+  const outline = createFocusOutline(layout.cardWidth, layout.cardHeight);
   const group = new THREE.Group();
   group.add(cards);
   group.add(covers);
   group.add(notes);
-  for (const outline of outlines) group.add(outline.mesh);
+  group.add(outline.mesh);
 
   let weights = new Map<number, number>();
   function setWeightAt(index: number, weight: number): void {
@@ -235,20 +211,12 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       if ((weights.get(index) ?? 0) !== next) setWeightAt(index, next);
     }
     weights = new Map([...nextWeights].filter(([, value]) => value >= 0.0001));
-    const active = [...weights].sort((a, b) => b[1] - a[1]).slice(0, outlines.length);
-    for (let index = 0; index < outlines.length; index += 1) {
-      const outline = outlines[index];
-      const entry = active[index];
-      if (entry === undefined) {
-        outline.setVisible(false);
-        continue;
-      }
-      const [poseIndex, weight] = entry;
-      const pose = layout.poses[poseIndex];
-      if (pose === undefined) {
-        outline.setVisible(false);
-        continue;
-      }
+    const entry = [...weights].sort((a, b) => b[1] - a[1])[0];
+    const pose = entry === undefined ? undefined : layout.poses[entry[0]];
+    if (entry === undefined || pose === undefined) {
+      outline.setVisible(false);
+    } else {
+      const weight = entry[1];
       outline.setFocusPose(
         pose,
         focusScaleAt(weight),
@@ -266,7 +234,6 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   return {
     group,
     mesh: cards,
-    ripple,
     cover: {
       uvOffset: coverAtlas.uvOffset,
       uvScale: coverAtlas.uvScale,
@@ -278,7 +245,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       },
     },
     setFocusWeights,
-    outlineVisible: () => outlines.some((outline) => outline.mesh.visible),
+    outlineVisible: () => outline.mesh.visible,
     dispose() {
       geometry.dispose();
       material.dispose();
@@ -287,7 +254,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       noteGeometry.dispose();
       noteMaterial.dispose();
       texture.dispose();
-      for (const outline of outlines) outline.dispose();
+      outline.dispose();
     },
   };
 }
