@@ -122,12 +122,15 @@ export function isPlaybackQueueSnapshot(value: unknown): value is PlaybackQueueS
   if (!Array.isArray(tracks)) return false;
   if (typeof index !== 'number' || !Number.isInteger(index)) return false;
   if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) return false;
+  if (tracks.length === 0 ? index !== -1 : index < 0 || index >= tracks.length) return false;
   return tracks.every(
     (track) =>
       isRecord(track) &&
       typeof track.id === 'string' &&
       typeof track.title === 'string' &&
       typeof track.artist === 'string' &&
+      (track.platform === 'qq' || track.platform === 'netease') &&
+      typeof track.coverUrl === 'string' &&
       typeof track.playable === 'boolean',
   );
 }
@@ -366,7 +369,7 @@ export function createPlaybackController(options: PlaybackControllerOptions = {}
         scope.find((item) => item.id === trackId);
       if (track === undefined || track.playable !== true) return false;
       const nextQueue = queuePlayNext(queue, track);
-      if (nextQueue === queue) return track.id === current.trackId;
+      if (nextQueue === queue) return true;
       replaceQueue(nextQueue);
       if (current.queueIndex !== queue.index || current.queueLength !== queue.tracks.length) {
         setState({ queueIndex: queue.index, queueLength: queue.tracks.length });

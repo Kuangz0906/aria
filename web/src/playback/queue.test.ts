@@ -105,6 +105,7 @@ describe('queuePlayNext', () => {
     const queue = { tracks: [track('a'), track('b'), track('c'), track('d')], index: 1 };
     const next = queuePlayNext(queue, track('c'));
 
+    expect(next).toBe(queue);
     expect(next.tracks.map((item) => item.id)).toEqual(['a', 'b', 'c', 'd']);
     expect(next.tracks).toHaveLength(4);
     expect(next.index).toBe(1);

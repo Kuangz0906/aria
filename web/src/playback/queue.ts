@@ -43,8 +43,12 @@ export function queuePlayNext(queue: PlaybackQueue, track: WallTrack): PlaybackQ
   const currentIndex = remaining.findIndex((item) => item.id === current.id);
   if (currentIndex < 0) return queue;
   const insertAt = currentIndex + 1;
-  return {
-    tracks: [...remaining.slice(0, insertAt), queued, ...remaining.slice(insertAt)],
-    index: currentIndex,
-  };
+  const tracks = [...remaining.slice(0, insertAt), queued, ...remaining.slice(insertAt)];
+  if (
+    tracks.length === queue.tracks.length &&
+    tracks.every((item, index) => item === queue.tracks[index])
+  ) {
+    return queue;
+  }
+  return { tracks, index: currentIndex };
 }

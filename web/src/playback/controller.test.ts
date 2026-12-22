@@ -352,6 +352,18 @@ describe('createPlaybackController', () => {
     expect(controller.state()).toMatchObject({ trackId: 'd', queueIndex: 1 });
   });
 
+  it('does not publish a queue change when the requested track is already next', async () => {
+    const { controller, audio, queues } = setup();
+    await startPlaying(controller, audio, 'a');
+    const before = controller.queue();
+    const published = queues.length;
+
+    expect(controller.playNext('c')).toBe(true);
+
+    expect(controller.queue()).toEqual(before);
+    expect(queues).toHaveLength(published);
+  });
+
   it('moves an earlier queued track behind the current one and corrects the state index', async () => {
     const { controller, audio } = setup();
     await startPlaying(controller, audio, 'c');
@@ -566,9 +578,19 @@ describe('isPlaybackQueueSnapshot', () => {
 
   it('accepts queue snapshots and rejects malformed data', () => {
     expect(isPlaybackQueueSnapshot(valid)).toBe(true);
+    expect(isPlaybackQueueSnapshot({ tracks: [], index: -1, revision: 0 })).toBe(true);
     expect(isPlaybackQueueSnapshot({ ...valid, index: 1.5 })).toBe(false);
+    expect(isPlaybackQueueSnapshot({ ...valid, index: 1 })).toBe(false);
+    expect(isPlaybackQueueSnapshot({ ...valid, index: -1 })).toBe(false);
+    expect(isPlaybackQueueSnapshot({ tracks: [], index: 0, revision: 0 })).toBe(false);
     expect(isPlaybackQueueSnapshot({ ...valid, revision: -1 })).toBe(false);
     expect(isPlaybackQueueSnapshot({ ...valid, tracks: [null] })).toBe(false);
     expect(isPlaybackQueueSnapshot({ ...valid, tracks: [{ id: 'a' }] })).toBe(false);
+    expect(
+      isPlaybackQueueSnapshot({ ...valid, tracks: [{ ...track('a'), coverUrl: undefined }] }),
+    ).toBe(false);
+    expect(
+      isPlaybackQueueSnapshot({ ...valid, tracks: [{ ...track('a'), platform: 'unknown' }] }),
+    ).toBe(false);
   });
 });
