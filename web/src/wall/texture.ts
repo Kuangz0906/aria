@@ -36,10 +36,6 @@ export function createCoverAtlas(
   canvas.width = columns * tile;
   canvas.height = rows * tile;
   const context = canvas.getContext('2d');
-  if (context !== null) {
-    context.fillStyle = '#111722';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-  }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

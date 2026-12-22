@@ -6,10 +6,18 @@ import { focusAngleOf } from './focus.ts';
 import { wallNavigationStep } from './keyboard.ts';
 import { createWallLabels } from './labels.ts';
 import { computeWallLayout } from './layout.ts';
-import type { WallLayout, WallTrack } from './layout.ts';
+import type { WallLayout, WallPose, WallTrack } from './layout.ts';
 import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.ts';
 import { pickInstance } from './pick.ts';
 import type { WallPick } from './pick.ts';
+import {
+  WALL_REFLOW_MS,
+  buildReflowStarts,
+  cloneWallPose,
+  interpolateReflowPose,
+  reflowProgress,
+  reflowScaleAt,
+} from './reflow.ts';
 import {
   ROAM_SPRING_OMEGA,
   clampRoamVelocity,
@@ -57,6 +65,10 @@ export interface MountWallOptions {
   onPick?: (pick: WallPick) => void;
 }
 
+export interface SetTracksOptions {
+  animate?: boolean;
+}
+
 export interface WallProbe {
   buildMs: number;
   cardCount: number;
@@ -88,8 +100,14 @@ export interface WallProbe {
   roamReleaseVelocity: number;
   dragInputSamples: number;
   dragBatchFrames: number;
+  reflowing: boolean;
+  reflowProgress: number;
+  lastReflowMs: number;
+  reflowDurationMs: number;
+  reflowFrames: number;
+  trackIds: string[];
   setAngle: (degrees: number) => void;
-  setTracks: (tracks: readonly WallTrack[]) => void;
+  setTracks: (tracks: readonly WallTrack[], options?: SetTracksOptions) => void;
   dispose: () => void;
 }
 
@@ -307,6 +325,17 @@ export function mountWall(
     targetIndex: number | null;
     growInPlace: boolean;
   } | null = null;
+  let reflow: {
+    startedAt: number;
+    durationMs: number;
+    fromPoses: WallPose[];
+    fromScales: Float32Array;
+    renderPoses: WallPose[];
+    renderScales: Float32Array;
+    fromFocusAngle: number;
+    toFocusAngle: number;
+    frames: number;
+  } | null = null;
   const focusGroupMatrix = new THREE.Matrix4();
   const focusLocalMatrix = new THREE.Matrix4();
   const focusWorldMatrix = new THREE.Matrix4();
@@ -340,7 +369,7 @@ export function mountWall(
   }
 
   function pumpBase(): void {
-    if (disposed) return;
+    if (disposed || reflow !== null) return;
     const available = MAX_CONCURRENT - pending;
     if (available <= 0) return;
     const covered = inFlight.size === 0 ? loaded : new Set([...loaded, ...inFlight]);
@@ -466,7 +495,7 @@ export function mountWall(
   }
 
   function pumpDetailIfQuiet(now: number): void {
-    if (disposed || !detailPumpScheduled) return;
+    if (disposed || !detailPumpScheduled || reflow !== null) return;
     if (roamActive || now - lastAngleChangeAt < DETAIL_QUIET_MS) return;
     detailPumpScheduled = false;
     pumpDetail();
@@ -585,6 +614,7 @@ export function mountWall(
 
   function maybeRequestHeroForFocus(now: number): void {
     if (
+      reflow !== null ||
       now - heroFocusSince < HERO_FOCUS_DELAY_MS ||
       heroRequest !== null ||
       heroLoadedIndex === focusIndex
@@ -636,11 +666,21 @@ export function mountWall(
     return nearest;
   }
 
+  function displayedPoses(): readonly WallPose[] {
+    return reflow === null ? layout.poses : reflow.renderPoses;
+  }
+
+  function displayedScales(): ArrayLike<number> | null {
+    return reflow === null ? null : reflow.renderScales;
+  }
+
   function updateLabels(): void {
     if (disposed) return;
     labelsDirty = false;
     probe.labelCount = labels.update({
       layout,
+      poses: displayedPoses(),
+      scales: displayedScales(),
       camera,
       rotationY: cards.group.rotation.y,
       focusIndex,
@@ -654,7 +694,7 @@ export function mountWall(
     weight: number,
     rotationY: number,
   ): boolean {
-    const pose = layout.poses[poseIndex];
+    const pose = displayedPoses()[poseIndex];
     if (pose === undefined) return false;
     const scale = focusScaleAt(weight);
     const advance = focusAdvanceAt(weight);
@@ -692,10 +732,7 @@ export function mountWall(
     return true;
   }
 
-  function applyFocusGeometry(weights: FocusWeights, brightnessAngle: number): void {
-    focusWeights = weights;
-    focusBrightnessAngle = brightnessAngle;
-    cards.setFocusWeights(weights, brightnessAngle);
+  function updateFocusProbe(weights: FocusWeights): void {
     probe.focusOutlined = cards.outlineVisible();
     let dominantIndex: number | null = null;
     let dominantWeight = 0;
@@ -709,6 +746,13 @@ export function mountWall(
       dominantIndex === null ||
       dominantWeight < 0.5 ||
       isFocusVisible(dominantIndex, dominantWeight, cards.group.rotation.y);
+  }
+
+  function applyFocusGeometry(weights: FocusWeights, brightnessAngle: number): void {
+    focusWeights = weights;
+    focusBrightnessAngle = brightnessAngle;
+    cards.setFocusWeights(weights, brightnessAngle);
+    updateFocusProbe(weights);
   }
 
   function currentRoamSensitivity(): number {
@@ -727,6 +771,7 @@ export function mountWall(
   }
 
   function beginRoam(): void {
+    cancelReflow();
     cancelHeroRequest();
     pendingDragRadians = 0;
     probe.dragInputSamples = 0;
@@ -874,7 +919,66 @@ export function mountWall(
     probe.roamVelocity = spring.velocity;
   }
 
+  function writeReflowFrame(progress: number): void {
+    const active = reflow;
+    if (active === null) return;
+    for (let index = 0; index < layout.poses.length; index += 1) {
+      interpolateReflowPose(
+        active.fromPoses[index],
+        layout.poses[index],
+        progress,
+        active.renderPoses[index],
+      );
+      active.renderScales[index] = reflowScaleAt(active.fromScales[index], progress);
+    }
+  }
+
+  function finishReflow(now: number): void {
+    const active = reflow;
+    if (active === null) return;
+    reflow = null;
+    heroFocusSince = now;
+    focusBrightnessAngle = active.toFocusAngle;
+    cards.setRenderPoses(layout.poses);
+    cards.setFocusWeights(focusWeights, focusBrightnessAngle);
+    updateFocusProbe(focusWeights);
+    probe.reflowing = false;
+    probe.reflowProgress = 1;
+    probe.lastReflowMs = Math.round(Math.max(0, now - active.startedAt));
+    probe.reflowDurationMs = active.durationMs;
+    probe.reflowFrames = active.frames;
+    labelsDirty = true;
+    pump();
+  }
+
+  function cancelReflow(now = performance.now()): void {
+    if (reflow === null) return;
+    finishReflow(now);
+    updateLabels();
+    renderer.render(scene, camera);
+  }
+
+  function advanceReflow(now: number): boolean {
+    const active = reflow;
+    if (active === null) return false;
+    const elapsed = Math.max(0, now - active.startedAt);
+    const eased = reflowProgress(elapsed, active.durationMs);
+    active.frames += 1;
+    writeReflowFrame(eased);
+    const brightnessAngle = focusAngleAt(active.fromFocusAngle, active.toFocusAngle, eased);
+    focusBrightnessAngle = brightnessAngle;
+    cards.setRenderPoses(active.renderPoses, active.renderScales);
+    cards.setFocusWeights(focusWeights, brightnessAngle);
+    updateFocusProbe(focusWeights);
+    probe.reflowProgress = eased;
+    probe.reflowFrames = active.frames;
+    labelsDirty = true;
+    if (elapsed >= active.durationMs) finishReflow(now);
+    return true;
+  }
+
   function setFocusAt(index: number, turn = true, animate = turn): void {
+    cancelReflow();
     // A pending click must not reclaim focus after another source changes it.
     if (gesture !== null && !gesture.dragging) cancelGesture();
     stopRoamMotion();
@@ -994,20 +1098,34 @@ export function mountWall(
     return true;
   }
 
-  function rebuildTracks(nextTracks: readonly WallTrack[], initial: boolean): void {
+  function rebuildTracks(
+    nextTracks: readonly WallTrack[],
+    initial: boolean,
+    animate = false,
+  ): void {
     if (disposed) return;
     cancelGesture();
     stopRoamMotion();
     roamActive = false;
     const startedAt = initial ? mountStartedAt : performance.now();
+    const previousPoses: readonly WallPose[] = hasWall ? displayedPoses() : [];
+    const previousScales = hasWall ? displayedScales() : null;
     const preservedRotation = hasWall ? cards.group.rotation.y : 0;
-    const previousFocus = focusIndex;
+    const previousFocusTrackId =
+      hasWall && trackCount > 0 ? (previousPoses[focusIndex]?.track?.id ?? null) : null;
+    const previousFocusAngle = hasWall ? focusBrightnessAngle : preservedRotation;
+    reflow = null;
     focusTransition = null;
     focusWeights = new Map();
     focusBrightnessAngle = preservedRotation;
     probe.transitioning = false;
     probe.transitionProgress = 1;
     probe.transitionMs = 0;
+    probe.reflowing = false;
+    probe.reflowProgress = 1;
+    probe.lastReflowMs = 0;
+    probe.reflowDurationMs = 0;
+    probe.reflowFrames = 0;
 
     generation += 1;
     cancelHeroRequest();
@@ -1062,11 +1180,8 @@ export function mountWall(
     camera.rotateX(-0.03);
     camera.updateMatrixWorld();
 
-    cards.group.rotation.y = preservedRotation;
-    const degrees = ((Math.round((preservedRotation * 180) / Math.PI) % 360) + 360) % 360;
-    probe.angle = degrees;
-
     probe.trackCount = trackCount;
+    probe.trackIds = nextTracks.map((track) => track.id);
     probe.fillCount = layout.poses.length - trackCount;
     probe.cardCount = layout.poses.length;
     probe.coverLoaded = 0;
@@ -1076,9 +1191,89 @@ export function mountWall(
     probe.placeholderCount = layout.poses.length;
 
     maxFocusIndex = Math.max(0, trackCount - 1);
-    focusIndex = initial ? nearestFocusIndex(preservedRotation) : Math.min(previousFocus, maxFocusIndex);
-    if (trackCount === 0) focusIndex = 0;
-    setFocusAt(focusIndex, false);
+    let retainedFocusIndex = -1;
+    if (!initial && trackCount > 0 && previousFocusTrackId !== null) {
+      for (const pose of layout.poses) {
+        if (pose.track?.id === previousFocusTrackId) {
+          retainedFocusIndex = pose.index;
+          break;
+        }
+      }
+    }
+    focusIndex =
+      trackCount === 0
+        ? 0
+        : retainedFocusIndex >= 0
+          ? retainedFocusIndex
+          : nearestFocusIndex(preservedRotation);
+    const focusPose = layout.poses[focusIndex];
+    const validFocus =
+      trackCount > 0 && focusPose !== undefined && !focusPose.fill && focusPose.track !== null;
+    const nextRotation =
+      retainedFocusIndex >= 0 && focusPose !== undefined
+        ? focusAngleOf(focusPose)
+        : preservedRotation;
+    cards.group.rotation.y = nextRotation;
+    lastActivityRotation = nextRotation;
+    lastAngleChangeAt = performance.now();
+    const degrees = ((Math.round((nextRotation * 180) / Math.PI) % 360) + 360) % 360;
+    probe.angle = degrees;
+
+    const nextFocusWeights: FocusWeights = validFocus
+      ? new Map([[focusIndex, 1]])
+      : EMPTY_FOCUS_WEIGHTS;
+    const shouldAnimate = animate && !initial && !reducedMotion && trackCount > 0;
+    if (shouldAnimate) {
+      const starts = buildReflowStarts(
+        previousPoses,
+        layout.poses,
+        previousScales ?? undefined,
+      );
+      const renderPoses = layout.poses.map(cloneWallPose);
+      const renderScales = new Float32Array(layout.poses.length);
+      renderScales.fill(1);
+      const toFocusAngle = focusPose?.angle ?? nextRotation;
+      reflow = {
+        startedAt,
+        durationMs: WALL_REFLOW_MS,
+        fromPoses: starts.poses,
+        fromScales: starts.scales,
+        renderPoses,
+        renderScales,
+        fromFocusAngle: previousFocusAngle,
+        toFocusAngle,
+        frames: 0,
+      };
+      const progress = reflowProgress(performance.now() - startedAt, WALL_REFLOW_MS);
+      writeReflowFrame(progress);
+      const brightnessAngle = focusAngleAt(previousFocusAngle, toFocusAngle, progress);
+      focusWeights = nextFocusWeights;
+      focusBrightnessAngle = brightnessAngle;
+      cards.setFocusWeights(nextFocusWeights, brightnessAngle);
+      cards.setRenderPoses(reflow.renderPoses, reflow.renderScales);
+      probe.reflowing = progress < 1;
+      probe.reflowProgress = progress;
+      probe.reflowDurationMs = WALL_REFLOW_MS;
+      updateFocusProbe(nextFocusWeights);
+      if (progress >= 1) finishReflow(performance.now());
+    } else {
+      focusBrightnessAngle = validFocus ? (focusPose?.angle ?? nextRotation) : nextRotation;
+      applyFocusGeometry(nextFocusWeights, focusBrightnessAngle);
+    }
+
+    probe.focusIndex = focusIndex;
+    probe.focusTitle = validFocus ? (focusPose?.track?.title ?? '') : '';
+    probe.focusArtist = validFocus ? (focusPose?.track?.artist ?? '') : '';
+    probe.focusAngle = focusPose?.angle ?? 0;
+    window.dispatchEvent(
+      new CustomEvent<FocusInfo>(FOCUS_CHANGE_EVENT, {
+        detail: {
+          index: focusIndex,
+          title: probe.focusTitle,
+          artist: probe.focusArtist,
+        },
+      }),
+    );
     renderer.render(scene, camera);
     updateLabels();
     probe.buildMs = performance.now() - startedAt;
@@ -1119,7 +1314,14 @@ export function mountWall(
     roamReleaseVelocity: 0,
     dragInputSamples: 0,
     dragBatchFrames: 0,
+    reflowing: false,
+    reflowProgress: 1,
+    lastReflowMs: 0,
+    reflowDurationMs: 0,
+    reflowFrames: 0,
+    trackIds: [],
     setAngle(degrees: number) {
+      cancelReflow();
       stopRoamMotion();
       roamActive = false;
       const radians = (degrees * Math.PI) / 180;
@@ -1128,12 +1330,13 @@ export function mountWall(
       pumpIfAngleChanged();
       setFocusAt(nearestFocusIndex(radians), false);
     },
-    setTracks(tracks: readonly WallTrack[]): void {
-      rebuildTracks(tracks, false);
+    setTracks(tracks: readonly WallTrack[], options: SetTracksOptions = {}): void {
+      rebuildTracks(tracks, false, options.animate === true);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      reflow = null;
       cancelAnimationFrame(frameHandle);
       cancelGesture();
       stopRoamMotion();
@@ -1188,6 +1391,7 @@ export function mountWall(
     reducedMotion = event.matches;
     if (!reducedMotion) return;
     const now = performance.now();
+    cancelReflow(now);
     if (focusTransition !== null) {
       focusTransition.startedAt = now - focusTransition.durationMs;
       advanceFocusTransition(now);
@@ -1240,6 +1444,7 @@ export function mountWall(
     });
     if (step === 0) return;
     if (gesture !== null) cancelGesture();
+    cancelReflow();
     event.preventDefault();
     const origin = roamActive ? nearestFocusIndex(cards.group.rotation.y) : focusIndex;
     setFocusAt(origin + step);
@@ -1274,6 +1479,7 @@ export function mountWall(
 
   function onPointerDown(event: PointerEvent): void {
     if (!event.isPrimary || event.button !== 0 || gesture !== null) return;
+    cancelReflow();
     const hadRoam = roamActive || roamSpring !== null;
     stopRoamMotion();
     if (hadRoam) {
@@ -1441,6 +1647,7 @@ export function mountWall(
     const sensitivity = currentRoamSensitivity();
     if (sensitivity === 0) return;
     if (gesture !== null) cancelGesture();
+    cancelReflow();
     event.preventDefault();
     const now = performance.now();
     const previousVelocity = roamSpring?.velocity ?? 0;
@@ -1478,6 +1685,7 @@ export function mountWall(
     lastFrameAt = now;
     flushPendingDragRotation();
     if (roamSpring !== null) advanceRoamSpring(now);
+    advanceReflow(now);
     advanceFocusTransition(now);
     pumpDetailIfQuiet(now);
     maybeRequestHeroForFocus(now);

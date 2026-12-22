@@ -181,7 +181,7 @@ export function App() {
     const probe = probeRef.current;
     if (probe === null) return;
     if (appliedTracksRef.current === visibleTracks) return;
-    probe.setTracks(visibleTracks);
+    probe.setTracks(visibleTracks, { animate: true });
     appliedTracksRef.current = visibleTracks;
   }, [wallFixture, visibleTracks]);
 

@@ -32,14 +32,14 @@ function hashId(id: string): number {
 const UNPLAYABLE_BASE = 0x333333;
 const UNPLAYABLE_DIM = 0.55;
 
-function poseColor(pose: WallPose): THREE.Color {
-  if (pose.fill || pose.track === null) return new THREE.Color(0x1b202b);
-  if (!pose.track.playable) return new THREE.Color(UNPLAYABLE_BASE);
+function writePoseColor(pose: WallPose, target: THREE.Color): THREE.Color {
+  if (pose.fill || pose.track === null) return target.setHex(0x1b202b);
+  if (!pose.track.playable) return target.setHex(UNPLAYABLE_BASE);
   const hash = hashId(pose.track.id);
   const hueBase = pose.track.platform === 'qq' ? 0.44 : 0.99;
   const hue = (hueBase + ((hash % 17) - 8) * 0.006 + 1) % 1;
   const lightness = 0.17 + ((hash >> 4) % 10) / 100;
-  return new THREE.Color().setHSL(hue, 0.34, lightness);
+  return target.setHSL(hue, 0.34, lightness);
 }
 
 function createGreyAttribute(poses: readonly WallPose[]): THREE.InstancedBufferAttribute {
@@ -78,6 +78,54 @@ export function instanceMatrix(pose: WallPose, distance: number, heightOffset = 
   return new THREE.Matrix4().compose(position, quaternion, new THREE.Vector3(scale, scale, scale));
 }
 
+export function writeInstanceMatrix(
+  target: Float32Array | number[],
+  offset: number,
+  pose: WallPose,
+  distance: number,
+  heightOffset = 0,
+  scale = 1,
+): void {
+  writeResolvedMatrix(
+    target,
+    offset,
+    pose.x - Math.sin(pose.angle) * distance,
+    pose.y + heightOffset,
+    pose.z + Math.cos(pose.angle) * distance,
+    Math.cos(pose.rotationY),
+    Math.sin(pose.rotationY),
+    scale,
+  );
+}
+
+function writeResolvedMatrix(
+  target: Float32Array | number[],
+  offset: number,
+  x: number,
+  y: number,
+  z: number,
+  cos: number,
+  sin: number,
+  scale: number,
+): void {
+  target[offset] = cos * scale;
+  target[offset + 1] = 0;
+  target[offset + 2] = -sin * scale;
+  target[offset + 3] = 0;
+  target[offset + 4] = 0;
+  target[offset + 5] = scale;
+  target[offset + 6] = 0;
+  target[offset + 7] = 0;
+  target[offset + 8] = sin * scale;
+  target[offset + 9] = 0;
+  target[offset + 10] = cos * scale;
+  target[offset + 11] = 0;
+  target[offset + 12] = x;
+  target[offset + 13] = y;
+  target[offset + 14] = z;
+  target[offset + 15] = 1;
+}
+
 export interface WallCards {
   group: THREE.Group;
   mesh: THREE.InstancedMesh;
@@ -95,6 +143,10 @@ export interface WallCards {
   hero: {
     setImage: (index: number, image: CanvasImageSource, grey: number) => void;
   };
+  setRenderPoses: (
+    poses: readonly WallPose[],
+    scales?: ArrayLike<number> | null,
+  ) => void;
   setFocusWeights: (weights: FocusWeights, focusAngle: number) => void;
   outlineVisible: () => boolean;
   dispose: () => void;
@@ -108,6 +160,7 @@ export function createCards(
   const brightness = createBrightnessUniforms({ fadeDistance: layout.angularStep * 6 });
   const geometry = new THREE.BoxGeometry(layout.cardWidth, layout.cardHeight, CARD_DEPTH);
   geometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
+  const cardAngleAttribute = geometry.getAttribute('aAngle') as THREE.InstancedBufferAttribute;
   const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
   material.onBeforeCompile = (shader) => {
     injectCardBrightness(shader, brightness);
@@ -116,6 +169,7 @@ export function createCards(
 
   const coverGeometry = new THREE.PlaneGeometry(layout.cardWidth, layout.cardHeight);
   coverGeometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
+  const coverAngleAttribute = coverGeometry.getAttribute('aAngle') as THREE.InstancedBufferAttribute;
   coverGeometry.setAttribute('aGrey', createGreyAttribute(layout.poses));
   const coverMaterial = new THREE.ShaderMaterial({
     uniforms: {
@@ -247,13 +301,63 @@ export function createCards(
   let heroReady = false;
   let heroIndex: number | null = null;
 
+  const cardMatrixData = cards.instanceMatrix.array as Float32Array;
+  const coverMatrixData = covers.instanceMatrix.array as Float32Array;
+  const noteMatrixData = notes.instanceMatrix.array as Float32Array;
+  const color = new THREE.Color();
+  let weights = new Map<number, number>();
+  let renderPoses: readonly WallPose[] = layout.poses;
+  let renderScales: ArrayLike<number> | null = null;
+  let focusAngle = 0;
+
+  function writePoseMatrices(index: number, pose: WallPose, weight: number): void {
+    const scale = focusScaleAt(weight) * renderScaleAt(index);
+    const advance = focusAdvanceAt(weight);
+    const y = pose.y + focusHeightOffsetAt(pose.y, weight);
+    const cos = Math.cos(pose.rotationY);
+    const sin = Math.sin(pose.rotationY);
+    const sinAngle = Math.sin(pose.angle);
+    const cosAngle = Math.cos(pose.angle);
+    const cardDistance = advance;
+    const coverDistance = advance + COVER_DEPTH * scale;
+    const noteDistance = advance + NOTE_DEPTH * scale;
+    writeResolvedMatrix(
+      cardMatrixData,
+      index * 16,
+      pose.x - sinAngle * cardDistance,
+      y,
+      pose.z + cosAngle * cardDistance,
+      cos,
+      sin,
+      scale,
+    );
+    writeResolvedMatrix(
+      coverMatrixData,
+      index * 16,
+      pose.x - sinAngle * coverDistance,
+      y,
+      pose.z + cosAngle * coverDistance,
+      cos,
+      sin,
+      scale,
+    );
+    writeResolvedMatrix(
+      noteMatrixData,
+      index * 16,
+      pose.x - sinAngle * noteDistance,
+      y,
+      pose.z + cosAngle * noteDistance,
+      cos,
+      sin,
+      scale,
+    );
+  }
+
   for (let index = 0; index < layout.poses.length; index += 1) {
     const pose = layout.poses[index];
-    cards.setMatrixAt(index, instanceMatrix(pose, 0));
-    cards.setColorAt(index, poseColor(pose));
-    covers.setMatrixAt(index, instanceMatrix(pose, COVER_DEPTH));
-    notes.setMatrixAt(index, instanceMatrix(pose, NOTE_DEPTH));
-    notes.setColorAt(index, pose.fill ? new THREE.Color(0x3b4354) : new THREE.Color(0xf3f4f6));
+    writePoseMatrices(index, pose, 0);
+    cards.setColorAt(index, writePoseColor(pose, color));
+    notes.setColorAt(index, color.setHex(pose.fill ? 0x3b4354 : 0xf3f4f6));
   }
   cards.instanceMatrix.needsUpdate = true;
   covers.instanceMatrix.needsUpdate = true;
@@ -269,27 +373,77 @@ export function createCards(
   group.add(hero);
   group.add(outline.mesh);
 
-  let weights = new Map<number, number>();
-  function setWeightAt(index: number, weight: number): void {
-    const pose = layout.poses[index];
-    if (pose === undefined) return;
-    const scale = focusScaleAt(weight);
-    const advance = focusAdvanceAt(weight);
-    const heightOffset = focusHeightOffsetAt(pose.y, weight);
-    cards.setMatrixAt(index, instanceMatrix(pose, advance, heightOffset, scale));
-    covers.setMatrixAt(
-      index,
-      instanceMatrix(pose, advance + COVER_DEPTH * scale, heightOffset, scale),
-    );
-    notes.setMatrixAt(
-      index,
-      instanceMatrix(pose, advance + NOTE_DEPTH * scale, heightOffset, scale),
-    );
+  function renderScaleAt(index: number): number {
+    return renderScales?.[index] ?? 1;
   }
 
-  function setFocusWeights(nextWeights: FocusWeights, focusAngle: number): void {
+  function setWeightAt(index: number, weight: number): void {
+    const pose = renderPoses[index];
+    if (pose === undefined) return;
+    writePoseMatrices(index, pose, weight);
+  }
+
+  function syncFocusPresentation(): void {
+    let entry: [number, number] | undefined;
+    for (const candidate of weights) {
+      if (entry === undefined || candidate[1] > entry[1]) entry = candidate;
+    }
+    const pose = entry === undefined ? undefined : renderPoses[entry[0]];
+    if (entry === undefined || pose === undefined) {
+      outline.setVisible(false);
+      hero.visible = false;
+    } else {
+      const weight = entry[1];
+      const scale = focusScaleAt(weight) * renderScaleAt(entry[0]);
+      const advance = focusAdvanceAt(weight);
+      const heightOffset = focusHeightOffsetAt(pose.y, weight);
+      outline.setFocusPose(pose, scale, advance, heightOffset);
+      outline.setOpacity(weight);
+      outline.setVisible(true);
+      hero.visible = heroReady && heroIndex === entry[0] && weight > 0.0001;
+      if (hero.visible) {
+        writeInstanceMatrix(
+          hero.matrix.elements,
+          0,
+          pose,
+          advance + (COVER_DEPTH + 0.003) * scale,
+          heightOffset,
+          scale,
+        );
+        hero.matrixWorldNeedsUpdate = true;
+        heroMaterial.uniforms.uOpacity.value = weight;
+      }
+    }
+  }
+
+  function setRenderPoses(
+    nextPoses: readonly WallPose[],
+    nextScales: ArrayLike<number> | null = null,
+  ): void {
+    renderPoses = nextPoses;
+    renderScales = nextScales;
+    const cardAngles = cardAngleAttribute.array as Float32Array;
+    const coverAngles = coverAngleAttribute.array as Float32Array;
+    for (let index = 0; index < layout.poses.length; index += 1) {
+      const pose = renderPoses[index];
+      if (pose === undefined) continue;
+      setWeightAt(index, weights.get(index) ?? 0);
+      cardAngles[index] = pose.angle;
+      coverAngles[index] = pose.angle;
+    }
+    cards.instanceMatrix.needsUpdate = true;
+    covers.instanceMatrix.needsUpdate = true;
+    notes.instanceMatrix.needsUpdate = true;
+    cardAngleAttribute.needsUpdate = true;
+    coverAngleAttribute.needsUpdate = true;
+    syncFocusPresentation();
+  }
+
+  function setFocusWeights(nextWeights: FocusWeights, nextFocusAngle: number): void {
+    focusAngle = nextFocusAngle;
     if (weights.size === 0 && nextWeights.size === 0) {
       brightness.uFocusAngle.value = focusAngle;
+      syncFocusPresentation();
       return;
     }
     const changed = new Set<number>([...weights.keys(), ...nextWeights.keys()]);
@@ -302,33 +456,7 @@ export function createCards(
       }
     }
     weights = new Map([...nextWeights].filter(([, value]) => value >= 0.0001));
-    const entry = [...weights].sort((a, b) => b[1] - a[1])[0];
-    const pose = entry === undefined ? undefined : layout.poses[entry[0]];
-    if (entry === undefined || pose === undefined) {
-      outline.setVisible(false);
-      hero.visible = false;
-    } else {
-      const weight = entry[1];
-      const scale = focusScaleAt(weight);
-      const advance = focusAdvanceAt(weight);
-      const heightOffset = focusHeightOffsetAt(pose.y, weight);
-      outline.setFocusPose(
-        pose,
-        scale,
-        advance,
-        heightOffset,
-      );
-      outline.setOpacity(weight);
-      outline.setVisible(true);
-      hero.visible = heroReady && heroIndex === entry[0] && weight > 0.0001;
-      if (hero.visible) {
-        hero.matrix.copy(
-          instanceMatrix(pose, advance + (COVER_DEPTH + 0.003) * scale, heightOffset, scale),
-        );
-        hero.matrixWorldNeedsUpdate = true;
-        heroMaterial.uniforms.uOpacity.value = weight;
-      }
-    }
+    syncFocusPresentation();
     brightness.uFocusAngle.value = focusAngle;
     if (geometryChanged) {
       cards.instanceMatrix.needsUpdate = true;
@@ -366,6 +494,7 @@ export function createCards(
         heroIndex = index;
       },
     },
+    setRenderPoses,
     setFocusWeights,
     outlineVisible: () => outline.mesh.visible,
     dispose() {

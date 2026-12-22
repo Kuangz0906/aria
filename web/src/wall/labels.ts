@@ -24,6 +24,8 @@ const LOCAL_CORNERS: readonly [number, number][] = [
 
 export interface WallLabelFrame {
   layout: WallLayout;
+  poses?: readonly WallPose[];
+  scales?: ArrayLike<number> | null;
   camera: THREE.PerspectiveCamera;
   rotationY: number;
   focusIndex: number;
@@ -185,7 +187,17 @@ export function createWallLabels(container: HTMLElement): WallLabels {
 
   function update(frame: WallLabelFrame): number {
     if (disposed) return 0;
-    const { layout, camera, rotationY, focusIndex, focusWeights, focusAngle: requestedFocusAngle } = frame;
+    const {
+      layout,
+      poses: requestedPoses,
+      scales,
+      camera,
+      rotationY,
+      focusIndex,
+      focusWeights,
+      focusAngle: requestedFocusAngle,
+    } = frame;
+    const poses = requestedPoses ?? layout.poses;
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     if (width <= 0 || height <= 0) return 0;
@@ -218,13 +230,13 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         anchorWeight = weightFor(focusIndex);
       }
     }
-    const focusPose = layout.poses[anchorIndex];
+    const focusPose = poses[anchorIndex];
     const focusAngle = requestedFocusAngle ?? focusPose?.angle ?? 0;
     const fadeDistance = layout.angularStep * 6;
     const candidates: Candidate[] = [];
 
     function quadFor(pose: WallPose, weight: number): [Point, Point, Point, Point] | null {
-      const poseScale = focusScaleAt(weight);
+      const poseScale = focusScaleAt(weight) * (scales?.[pose.index] ?? 1);
       const poseDistance = focusAdvanceAt(weight);
       const frontDist = poseDistance + COVER_DEPTH * poseScale;
       const poseSin = Math.sin(pose.angle);
@@ -264,13 +276,13 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         ? quadFor(focusPose, anchorWeight)
         : null;
 
-    for (const pose of layout.poses) {
+    for (const pose of poses) {
       if (pose.fill || pose.track === null) continue;
       const viewDistance = Math.abs(wrapAngle(pose.angle - viewAngle));
       if (viewDistance > Math.PI / 2 + 0.05) continue;
       const weight = weightFor(pose.index);
       const focused = weight > 0.0001;
-      const poseScale = focusScaleAt(weight);
+      const poseScale = focusScaleAt(weight) * (scales?.[pose.index] ?? 1);
       const poseDistance = focusAdvanceAt(weight);
       const frontDist = poseDistance + COVER_DEPTH * poseScale;
       const poseSin = Math.sin(pose.angle);
@@ -332,6 +344,7 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       const item = ensureElement(index);
       const indexText = String(pose.index);
       if (item.root.dataset.index !== indexText) item.root.dataset.index = indexText;
+      if (item.root.dataset.trackId !== track.id) item.root.dataset.trackId = track.id;
       if (item.title.textContent !== track.title) item.title.textContent = track.title;
       if (item.artist.textContent !== track.artist) item.artist.textContent = track.artist;
       item.root.style.transform = matrix3dForQuad(points);
@@ -340,7 +353,9 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       item.root.style.display = 'block';
     }
     for (let index = visibleCount; index < pool.length; index += 1) {
-      if (pool[index].root.style.display !== 'none') pool[index].root.style.display = 'none';
+      const root = pool[index].root;
+      if (root.style.display !== 'none') root.style.display = 'none';
+      if (root.dataset.trackId !== undefined) delete root.dataset.trackId;
     }
     return visibleCount;
   }
