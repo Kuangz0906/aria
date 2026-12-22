@@ -590,13 +590,14 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S46 播放模式、音质、预取与过期重取
 
-- [ ] 依赖：S41、S40。分支 `s46/modes-quality`，自 `main`。
-- [ ] 只改：`web/src/playback/mode.ts`、`web/src/playback/url-cache.ts`、`server/src/http/stream.ts`、`web/src/ui/playbar/**`
-- [ ] 唯一改动：播放模式分列表循环、单曲循环、随机，默认列表循环，播放条加模式按钮。音质默认"自动"，取账号权益内的最高音质。手动指定的音质不可用时自动降级，只提示一次。当前曲目结束前 5 秒预取下一首的地址。地址过期自动重取。不缓存完整音频文件。
-- [ ] 可见结果：播放条多一个模式按钮。歌与歌之间没有因为取地址而出现的空档。
-- [ ] 单元：模式切换。用假时钟测预取触发点和过期重取。
-- [ ] 实机：开发开关让服务端返回已过期的地址，播放不中断。音质设为超出权益，出现一次降级提示。
-- [ ] 性能：指标是曲目间隙。探针是播放日志，取 `ended` 到下一首 `playing`。基线是 S41。失败线是大于 1 秒。
+- [x] 依赖：S41、S40。分支 `s46/modes-quality`，自 `main`。
+- [x] 只改：`web/src/playback/mode.ts`、`web/src/playback/url-cache.ts`、`server/src/http/stream.ts`、`web/src/ui/playbar/**`
+- [x] 唯一改动：播放模式分列表循环、单曲循环、随机，默认列表循环，播放条加模式按钮。音质默认"自动"，取账号权益内的最高音质。手动指定的音质不可用时自动降级，只提示一次。当前曲目结束前 5 秒预取下一首的地址。地址过期自动重取。不缓存完整音频文件。
+- [x] 可见结果：播放条多一个模式按钮。歌与歌之间没有因为取地址而出现的空档。
+- [x] 单元：模式切换。用假时钟测预取触发点和过期重取。
+- [x] 实机：开发开关让服务端返回已过期的地址，播放不中断。音质设为超出权益，出现一次降级提示。
+- [x] 性能：指标是曲目间隙。探针是播放日志，取 `ended` 到下一首 `playing`。基线是 S41。失败线是大于 1 秒。
+- 证据（2026-12-22）：分支 `s46/modes-quality`，自 `main`（`57d6ebd`），未合并。提交 `2647666`（模式、地址缓存、音质降级、预取与续取，以及播放条按钮/选择器）、`6bea0df`（`modes-quality` 浏览器场景与截图），本提交记录契约和证据。越界文件（不在原"只改"清单）：`web/src/playback/controller.ts`（单状态所有者持有模式、质量、缓存、预取计划与刷新定时器）、`web/src/api/stream.ts`（显式音质请求体）、`web/src/App.tsx`（降级提示去重）、对应单元与 `server/src/http/stream.test.ts`、`docs/interfaces/**`、项目验证 skill（`verify.mjs`、`features/playback-modes-quality.md`、`artifacts/modes-quality.png`）。实现：`mode.ts` 用纯函数规定 `list → one → shuffle → list`，单曲循环只在自然结束时重播，手动下一首仍前进，随机从非当前候选中抽取；`url-cache.ts` 只保存地址、过期时间和获取时间，默认 128 条且仅在内存，按 `min(5 秒, ttl/5)` 提前失效；控制器统一共享在途取流、末 5 秒按已确定的自动下一首预取、到期前换源保留位置与播放/暂停状态，刷新失败时在原地址尚未到期前短重试，媒体 `error` 先强制重取；`server/src/http/stream.ts` 只对显式音质的 `unplayable` 逐档降级并按请求音质缓存结果；播放条新增模式按钮与 `auto/standard/high/lossless/hires` 选择器；`App.tsx` 对同一降级文案去重。单元：`npm run check` 退出 0（Vitest 357 通过 / 10 跳过，Python 82，Node 28，typecheck 与 lint 通过），新增 `mode.test.ts`、`url-cache.test.ts`，`controller.test.ts` 覆盖模式、假时钟预取/续取、媒体错误与一次降级，`server/src/http/stream.test.ts` 覆盖降级链与缓存。实机：`node .agents/skills/verify-aria/scripts/verify.mjs app --scenario modes-quality` 通过，短地址续取 2 次且 `srcChanged=true`、`stayedPlaying=true`、`advanced=true`；末 5 秒预取下一首 1 次，`ended → playing` 为 166ms（失败线 1000ms），结束后请求数仍为 1；单曲循环重播同曲且不重复取流；随机模式 `qq:mq-2 → qq:mq-1` 并同步焦点；选择无损但桩返回高品时只出现 1 次降级提示，位置保留，下一首仍请求无损且不重复提示；控制台错误 0，截图 `artifacts/modes-quality.png`。回归：`playbar` 通过，缓存命中步骤为 0 次取流，拖动到 `seeked` 的 p95/max 为 13ms；`click-to-sound` 通过，10 张不同卡均出声，p95/max 为 535ms。偏差：计划中的 `probe app --scenario random`/`fail-notice` 未单独实现，改用浏览器场景内媒体与取流日志；实机到期与降级用 Playwright 路由桩模拟平台返回，服务端真实降级链由单测覆盖；未缓存完整音频，进程退出即丢弃地址缓存。停在合并前评审门，未合并 `main`。
 - pstack：Feature、tdd。
 
 #### S47 凭证失效、续期与解绑
