@@ -185,15 +185,14 @@ export function pickInstance(layout: WallLayout, instanceId: number | null | und
 - `pointerdown` 射线命中卡片时，除原有水波外：用 `pickInstance(layout, hit.instanceId)` 判定；`kind === 'track'` 时立即 `setFocusAt(index)`（墙转到该卡、焦点描边、`FOCUS_CHANGE_EVENT` 与 `focusIndex` 更新同步发生），再调用 `options.onPick?.(pick)`；`fill`/`missing` 不触发 `onPick`。
 - 不可播放的曲目卡置灰：`cards.ts` 中 `!track.playable` 的卡底色改为无彩度深灰，封面层在 shader 中去饱和并压暗（新增实例属性），使整张卡呈灰暗状态；可播放卡保持原有平台色调。
 - `App.tsx` 创建一个 `PlaybackController` 并传给 `mountWall` 的 `onPick`：
-  - `kind === 'track'` 且 `track.playable` → 调 `controller.play(track.id)`（走 `POST /api/tracks/:id/stream` 与 `<audio>`）。
-  - `kind === 'track'` 且 `!track.playable` → 不调用取流与播放，显示提示条（文案 `该歌曲不可播放`）。
-  - 监听 `PLAYBACK_STATE_EVENT`：`status === 'failed'` 且 `message` 非空时显示提示条；`loading`/`playing`/`idle` 清掉旧提示。
-  - 提示条：DOM 元素 `.wall-notice`（`role="status"`、`aria-live="polite"`），约 2.5 秒后自动消失。
+  - `kind === 'track'` → 所有卡片统一交给 `controller.play(track.id)`；可播放卡走 `POST /api/tracks/:id/stream` 与 `<audio>`，不可播放卡由 S45 控制器提示并按墙顺序自动开始下一首可播放歌曲，详见 `play-failure.md`。
+  - 监听 `PLAYBACK_STATE_EVENT`：同步播放条与墙面焦点；S45 起失败提示改由控制器注入的 `notify` 回调写 `.wall-notice` 并独立计时，不再由 `loading`/`playing`/`idle` 清掉。
+  - 提示条：DOM 元素 `.wall-notice`（`role="status"`、`aria-live="polite"`），约 2.5 秒后自动消失；连续 5 首失败时提示检查账号或网络。
   - `?fixture=2000` 视图不传 `onPick`（点击只改变焦点，不请求取流）。
 - 提示条与控件不阻塞墙面点击；`.wall-notice` 样式写在 `web/src/app.css`。
 
 ## 验证契约
 
 - 单元：`server/src/playback/url-cache.test.ts` 覆盖命中、过期边界、按 `trackId`/`quality` 分键、已过期结果不缓存、容量淘汰；`server/src/http/stream.test.ts` 覆盖 200 与缓存复用、过期后重新取流、不可播放 422、跨平台无账号 401、曲库/保险箱损坏 500、未知曲目 404、适配器缺失 404、提供方错误映射与非法请求 400；`web/src/wall/pick.test.ts` 覆盖 track/fill/missing；`web/src/wall/data.test.ts` 更新 `playable` 映射与校验；`web/src/playback/audio.test.ts` 覆盖取流失败文案、成功设 `src` 并播放、过期令牌丢弃、`playing` 事件置 playing。
-- 实机：`verify.mjs app --scenario click-to-sound` 在真实 Chrome 中先走真实假登录与导入，直测真实服务 `POST /api/tracks/:id/stream`（200、同 `expiresAt` 的缓存命中、不可播放 422、未知曲目 404）；再以路由桩提供 12 首曲目（11 首可播放 + 1 首不可播放）并播放测试侧生成的 WAV 音调，真实鼠标点击 10 张不同的可播放卡片：每次点击后焦点立即变为所点卡片、`<audio>` 触发 `playing` 事件且 `currentTime` 前进、每次各发出一次取流请求；点置灰卡不发取流请求、不触发 `playing`，并出现 `该歌曲不可播放` 提示。点选到 `playing` 的 p95 不超过 2000 毫秒。
+- 实机：`verify.mjs app --scenario click-to-sound` 在真实 Chrome 中先走真实假登录与导入，直测真实服务 `POST /api/tracks/:id/stream`（200、同 `expiresAt` 的缓存命中、不可播放 422、未知曲目 404）；再以路由桩提供 12 首曲目（11 首可播放 + 1 首不可播放）与 12 秒 WAV 音调。点置灰卡不发该卡取流请求、不触发该卡 `playing`，自动请求并播放下一张可播卡、焦点跟随下一首，并显示 `《歌名》无法播放，已跳到下一首`、在播放开始后保持可见；提示消失后真实鼠标点击 10 张不同的可播放卡片：每次点击后焦点立即变为所点卡片、`<audio>` 触发 `playing` 事件且 `currentTime` 前进、每次各发出一次取流请求。点选到 `playing` 的 p95 不超过 2000 毫秒。
 - 性能：指标为点选到出声。S03 基线为直连起播约 154ms（对照 wav）/ 95ms（flac），失败线 p95 > 2 秒。计划中的 `probe app --scenario click-to-sound` 命令行探针仍未实现，由验证脚本在页面内记录 `pointerdown` 与媒体 `playing` 事件时间戳；在证据里如实注明。

@@ -145,10 +145,10 @@ export function createPlaybackController(options?: {
 ## 接线（`web/src/App.tsx`、`web/src/ui/focusbar/FocusBar.tsx`，修改）
 
 - `App.tsx` 改用 `./playback/controller.ts` 的 `createPlaybackController` 与 `isPlaybackState`；创建、销毁仍放在墙面挂载 effect 内（兼容 StrictMode），并用状态把控制器传给 `PlayBar`。
-- `visibleTracks` 变化时调用 `controller.setScope(visibleTracks)`；点选可播放卡仍调用 `controller.play(pick.track.id)`，不可播放卡仍只提示。
+- `visibleTracks` 变化时调用 `controller.setScope(visibleTracks)`；点选任意曲目卡调用 `controller.play(pick.track.id)`，不可播放卡由 S45 控制器跳过并提示，详见 `play-failure.md`。
 - 监听 `PLAYBACK_STATE_EVENT`：
-  - `status === 'failed'` 且 `message` 非空 → 显示 `.wall-notice`；其余状态（含 `paused`）清掉提示。
-  - `trackId` 非空且 `status !== 'failed'` 时，若 `visibleTracks` 中存在该曲目且 `window.__wallProbe.focusIndex` 不等于其索引，调用 `probe.setFocus(index)`，让焦点卡与播放条一致（上一首/下一首与自动下一首切换时墙随之转动；点击切换时墙已在点选时聚焦）。
+  - 只同步播放条与墙面焦点，不再由播放状态清写 `.wall-notice`。S45 起失败提示通过控制器注入的 `notify` 回调交给 `ui/notice.ts` 独立计时，自动跳下一首的 `loading` 不会把提示立即清掉。
+  - `trackId` 非空时（含 `failed`，保持失败曲目在焦点），若 `visibleTracks` 中存在该曲目且 `window.__wallProbe.focusIndex` 不等于其索引，调用 `probe.setFocus(index)`，让焦点卡与播放条一致（上一首/下一首、自动下一首与自动跳过切换时墙随之转动；点击切换时墙已在点选时聚焦）。
 - `FocusBar` 保留焦点歌名/歌手显示，进度改为读取 `playback:state` 的 `positionMs / durationMs`：填充宽度与 `aria-valuenow` 为百分比（`durationMs > 0` 时 `Math.round(positionMs / durationMs * 100)`，夹在 0–100；否则 0）。样式保持现有白色玻璃细条。
 - 渲染：普通视图且 `visibleTracks.length > 0` 时渲染 `<PlayBar controller={controller} tracks={visibleTracks} />`；`?fixture=2000` 视图不渲染播放条。
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchHealth } from './api/health.ts';
 import { useAccountsStore } from './state/accounts.ts';
 import { useLibraryStore } from './state/library.ts';
@@ -9,6 +9,7 @@ import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
 import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
 import { FocusBar } from './ui/focusbar/FocusBar.tsx';
+import { useNotice } from './ui/notice.ts';
 import { PlayBar } from './ui/playbar/PlayBar.tsx';
 import { useCoverAccent } from './ui/playbar/useCoverAccent.ts';
 import { coverSourceUrl } from './wall/texture.ts';
@@ -30,17 +31,15 @@ const STATUS_TEXT: Record<Connection, string> = {
 };
 
 const RETRY_MS = 500;
-const NOTICE_MS = 2500;
-const UNPLAYABLE_NOTICE = '该歌曲不可播放';
 const EMPTY_TRACKS: readonly WallTrack[] = [];
 
 export function App() {
   const wallFixture = new URLSearchParams(window.location.search).get('fixture') === '2000';
   const [connection, setConnection] = useState<Connection>('connecting');
   const [accountPageOpen, setAccountPageOpen] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [controller, setController] = useState<PlaybackController | null>(null);
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const { message: notice, show: showNotice } = useNotice();
   const loadAccounts = useAccountsStore((state) => state.loadAccounts);
   const accounts = useAccountsStore((state) => state.accounts);
   const accountsLoaded = useAccountsStore((state) => state.loaded);
@@ -49,31 +48,6 @@ export function App() {
   const loadWall = useLibraryStore((state) => state.loadWall);
   const probeRef = useRef<WallProbe | null>(null);
   const appliedTracksRef = useRef<readonly WallTrack[] | null>(null);
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearNotice = useCallback(() => {
-    if (noticeTimerRef.current !== null) {
-      clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = null;
-    }
-    setNotice(null);
-  }, []);
-
-  const showNotice = useCallback((message: string) => {
-    if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
-    setNotice(message);
-    noticeTimerRef.current = setTimeout(() => {
-      noticeTimerRef.current = null;
-      setNotice(null);
-    }, NOTICE_MS);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
-    },
-    [],
-  );
 
   const unbound = accountsLoaded && accounts.length === 0;
   const visibleTracks = useMemo<readonly WallTrack[]>(() => {
@@ -94,11 +68,6 @@ export function App() {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
       if (!isPlaybackState(detail)) return;
-      if (detail.status === 'failed') {
-        if (detail.message !== null) showNotice(detail.message);
-        return;
-      }
-      clearNotice();
       setPlayingTrackId(detail.trackId);
       if (detail.trackId === null) return;
       const probe = probeRef.current;
@@ -109,7 +78,7 @@ export function App() {
     };
     window.addEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);
     return () => window.removeEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);
-  }, [clearNotice, showNotice, visibleTracks]);
+  }, [visibleTracks]);
 
   useEffect(() => {
     void loadAccounts();
@@ -128,15 +97,13 @@ export function App() {
     let controller: PlaybackController | null = null;
     let options: MountWallOptions = {};
     if (!wallFixture) {
-      controller = createPlaybackController();
+      controller = createPlaybackController({
+        notify: (notice) => showNotice(notice.message),
+      });
       const playback = controller;
       options = {
         onPick: (pick: WallPick) => {
           if (pick.kind !== 'track') return;
-          if (!pick.track.playable) {
-            showNotice(UNPLAYABLE_NOTICE);
-            return;
-          }
           void playback.play(pick.track.id);
         },
       };
