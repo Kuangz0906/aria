@@ -190,8 +190,11 @@ async function run() {
     cardClick: null,
     interrupt: null,
     keyboardOwnership: null,
+    pendingClickCanceledByKey: null,
+    overlayReleaseIgnored: null,
     wheelHorizontal: null,
     wheelVertical: null,
+    pendingClickCanceledByWheel: null,
     dynamicReducedMotion: null,
     dynamicMagneticReducedMotion: null,
     noTrackSettle: null,
@@ -621,6 +624,70 @@ async function run() {
         afterKeyboardSettle.transitioning === false,
     };
 
+    // A plain arrow accepted by the wall replaces a held-but-not-dragged
+    // pointer so releasing it cannot pick a card after the keyboard turn.
+    const beforePendingKey = await readState(page);
+    await page.mouse.move(640, 400);
+    await page.mouse.down();
+    const heldBeforeKey = await readState(page);
+    await page.keyboard.press('ArrowRight');
+    const keyDuringHeldPress = await readState(page);
+    await waitForSettle(page, beforePendingKey.events + 1);
+    const settledHeldKey = await readState(page);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const afterPendingKeyRelease = await readState(page);
+    result.pendingClickCanceledByKey = {
+      heldBeforeKey:
+        heldBeforeKey.roamPhase === 'idle' && heldBeforeKey.transitioning === false,
+      keyStarted:
+        keyDuringHeldPress.focusIndex === beforePendingKey.focusIndex + 1 &&
+        keyDuringHeldPress.transitioning === true,
+      keyEvents: settledHeldKey.events - beforePendingKey.events,
+      keySettled:
+        settledHeldKey.transitioning === false &&
+        settledHeldKey.focusOutlined &&
+        settledHeldKey.focusVisible,
+      releaseAddedNoEvent: afterPendingKeyRelease.events === settledHeldKey.events,
+      releaseKeptFocus:
+        afterPendingKeyRelease.focusIndex === settledHeldKey.focusIndex &&
+        afterPendingKeyRelease.angle === settledHeldKey.angle,
+    };
+
+    // A click that starts on the canvas but stays below the drag threshold
+    // must not raycast through an overlay that receives the pointerup.
+    const beforeOverlayRelease = await readState(page);
+    const overlayTarget = await findClickableLabel(page, beforeOverlayRelease.focusIndex, 1);
+    if (overlayTarget === null) throw new Error('no visible card for overlay release check');
+    await page.evaluate(({ x, y }) => {
+      const overlay = document.createElement('div');
+      overlay.id = 'wall-roam-release-overlay';
+      overlay.style.cssText =
+        `position:fixed;left:${x - 2}px;top:${y - 12}px;width:24px;height:24px;z-index:9999;background:rgb(0 0 0 / 0.01)`;
+      document.body.append(overlay);
+    }, overlayTarget);
+    await page.mouse.move(overlayTarget.x - 4, overlayTarget.y);
+    await page.mouse.down();
+    await page.mouse.move(overlayTarget.x, overlayTarget.y);
+    const overlayReleaseTarget = await page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y)?.id ?? null,
+      overlayTarget,
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(60);
+    const afterOverlayRelease = await readState(page);
+    await page.evaluate(() => document.querySelector('#wall-roam-release-overlay')?.remove());
+    result.overlayReleaseIgnored = {
+      targetIndex: overlayTarget.index,
+      releaseHitOverlay: overlayReleaseTarget === 'wall-roam-release-overlay',
+      stayedBelowDragThreshold: afterOverlayRelease.roamPhase === 'idle',
+      releaseAddedNoEvent: afterOverlayRelease.events === beforeOverlayRelease.events,
+      focusUnchanged:
+        afterOverlayRelease.focusIndex === beforeOverlayRelease.focusIndex &&
+        afterOverlayRelease.angle === beforeOverlayRelease.angle &&
+        afterOverlayRelease.transitioning === false,
+    };
+
     // Grabbing a wall while a spring is settling freezes it, clears the preview, and resumes cleanly.
     const beforeInterrupt = await readState(page);
     await page.mouse.move(900, 400);
@@ -692,6 +759,35 @@ async function run() {
       focusSettled: afterWheelY.focusOutlined && afterWheelY.focusVisible,
       magneticSettling: immediateWheelY.roamPhase === 'settling',
       finalPhaseIdle: afterWheelY.roamPhase === 'idle',
+    };
+
+    // WHEEL input during a held but not-yet-dragged pointer replaces the
+    // pending click instead of letting its later pointerup pick the settled card.
+    const beforePendingClick = await readState(page);
+    await page.mouse.move(640, 400);
+    await page.mouse.down();
+    const heldBeforeWheel = await readState(page);
+    await page.mouse.wheel(360, 0);
+    const wheelDuringHeldPress = await readState(page);
+    await waitForSettle(page, beforePendingClick.events + 1);
+    const settledHeldWheel = await readState(page);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const afterPendingClickRelease = await readState(page);
+    result.pendingClickCanceledByWheel = {
+      heldBeforeWheel:
+        heldBeforeWheel.roamPhase === 'idle' && heldBeforeWheel.transitioning === false,
+      wheelStarted: wheelDuringHeldPress.roamPhase === 'settling',
+      wheelEvents: settledHeldWheel.events - beforePendingClick.events,
+      wheelSettled:
+        settledHeldWheel.roamPhase === 'idle' &&
+        settledHeldWheel.focusOutlined &&
+        settledHeldWheel.focusVisible,
+      releaseAddedNoEvent: afterPendingClickRelease.events === settledHeldWheel.events,
+      releaseKeptFocus:
+        afterPendingClickRelease.focusIndex === settledHeldWheel.focusIndex &&
+        afterPendingClickRelease.angle === settledHeldWheel.angle &&
+        afterPendingClickRelease.roamPhase === 'idle',
     };
     await page.screenshot({ path: join(artifactsDir, 'wall-roam.png') });
     result.evidenceExists =
@@ -900,6 +996,16 @@ async function run() {
       result.keyboardOwnership.plainArrowNavigated &&
       result.keyboardOwnership.focusEvents === 1 &&
       result.keyboardOwnership.settled &&
+      result.pendingClickCanceledByKey.heldBeforeKey &&
+      result.pendingClickCanceledByKey.keyStarted &&
+      result.pendingClickCanceledByKey.keyEvents === 1 &&
+      result.pendingClickCanceledByKey.keySettled &&
+      result.pendingClickCanceledByKey.releaseAddedNoEvent &&
+      result.pendingClickCanceledByKey.releaseKeptFocus &&
+      result.overlayReleaseIgnored.releaseHitOverlay &&
+      result.overlayReleaseIgnored.stayedBelowDragThreshold &&
+      result.overlayReleaseIgnored.releaseAddedNoEvent &&
+      result.overlayReleaseIgnored.focusUnchanged &&
       result.interrupt.wasSettling &&
       result.interrupt.grabbedPhase &&
       result.interrupt.previewCleared &&
@@ -920,6 +1026,12 @@ async function run() {
       result.wheelVertical.focusSettled &&
       result.wheelVertical.magneticSettling &&
       result.wheelVertical.finalPhaseIdle &&
+      result.pendingClickCanceledByWheel.heldBeforeWheel &&
+      result.pendingClickCanceledByWheel.wheelStarted &&
+      result.pendingClickCanceledByWheel.wheelEvents === 1 &&
+      result.pendingClickCanceledByWheel.wheelSettled &&
+      result.pendingClickCanceledByWheel.releaseAddedNoEvent &&
+      result.pendingClickCanceledByWheel.releaseKeptFocus &&
       result.dynamicReducedMotion.transitionCompleted &&
       result.dynamicMagneticReducedMotion.wasSettling &&
       result.dynamicMagneticReducedMotion.focusEvents === 1 &&

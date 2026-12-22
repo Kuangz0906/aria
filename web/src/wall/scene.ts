@@ -904,6 +904,7 @@ export function mountWall(
       editableTarget: isEditableTarget(event.target),
     });
     if (step === 0) return;
+    if (gesture !== null) cancelGesture();
     event.preventDefault();
     setFocusAt(focusIndex + step);
   }
@@ -1031,7 +1032,12 @@ export function mountWall(
   }
 
   function onPointerUp(event: PointerEvent): void {
-    if (gesture?.pointerId !== event.pointerId) return;
+    const active = gesture;
+    if (active?.pointerId !== event.pointerId) return;
+    if (!active.dragging && event.target !== renderer.domElement) {
+      finishGesture(event.clientX, event.clientY, performance.now(), true);
+      return;
+    }
     finishGesture(event.clientX, event.clientY, performance.now(), false);
   }
 
@@ -1056,6 +1062,7 @@ export function mountWall(
     if (pixels === 0) return;
     const sensitivity = currentRoamSensitivity();
     if (sensitivity === 0) return;
+    if (gesture !== null) cancelGesture();
     event.preventDefault();
     const now = performance.now();
     const previousVelocity = roamSpring?.velocity ?? 0;
