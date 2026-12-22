@@ -23,7 +23,7 @@ const qrScreenshotPath = join(artifactsDir, 'qr-show.png');
 const QR_SHOW_LIMIT_MS = 2000;
 const CREDENTIAL_NOTE = '登录凭证仅保存在你的本机';
 const usage =
-  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar';
+  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar | app --scenario queue-panel';
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ZcAAAAASUVORK5CYII=';
 const IMPORT_FPS_LIMIT = 55;
@@ -34,7 +34,9 @@ const clickToSoundUnplayablePath = join(artifactsDir, 'click-to-sound-unplayable
 const CLICK_TO_SOUND_LIMIT_MS = 2000;
 const CLICK_TO_SOUND_UNPLAYABLE_INDEX = 2;
 const playbarScreenshotPath = join(artifactsDir, 'playbar.png');
+const queuePanelScreenshotPath = join(artifactsDir, 'queue-panel.png');
 const PLAYBAR_SEEK_LIMIT_MS = 200;
+const QUEUE_PANEL_FPS_LIMIT = 55;
 const PLAYBAR_UNPLAYABLE_INDEX = 2;
 const PLAYBAR_TRACK_COUNT = 5;
 const PLAYBAR_TONE_SECONDS = 12;
@@ -1321,6 +1323,156 @@ async function waitForPlaybarTrack(page, expected, timeout = 6000) {
   );
 }
 
+async function installCardPointHelpers(page) {
+  await page.evaluate(() => {
+    function findLabel(index) {
+      return (
+        [...document.querySelectorAll('.wall-card-label')].find(
+          (node) =>
+            node instanceof HTMLElement &&
+            node.dataset.index === String(index) &&
+            node.style.display !== 'none',
+        ) ?? null
+      );
+    }
+
+    function findClickPoint(index) {
+      const label = findLabel(index);
+      if (label === null) return null;
+      const transform = globalThis.getComputedStyle(label).transform;
+      if (transform === '' || transform === 'none') return null;
+      let matrix;
+      try {
+        matrix = new DOMMatrix(transform);
+      } catch {
+        return null;
+      }
+      const values = [0.5, 0.46, 0.54, 0.42, 0.58, 0.38, 0.62, 0.34, 0.66, 0.3, 0.7, 0.26, 0.74, 0.22, 0.78, 0.18, 0.82, 0.14];
+      const candidates = [];
+      for (const u of values) {
+        for (const v of values) {
+          candidates.push({ u, v, score: (u - 0.5) ** 2 + (v - 0.5) ** 2 });
+        }
+      }
+      candidates.sort((a, b) => a.score - b.score);
+      const width = globalThis.innerWidth;
+      const height = globalThis.innerHeight;
+      for (const candidate of candidates) {
+        const point = matrix.transformPoint(new DOMPoint(candidate.u * 256, candidate.v * 256));
+        const x = point.x;
+        const y = point.y;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < 6 || x > width - 6 || y < 6 || y > height - 6) continue;
+        if (globalThis.document.elementFromPoint(x, y) instanceof HTMLCanvasElement) {
+          return { x, y };
+        }
+      }
+      return null;
+    }
+
+    globalThis.__queueCardPoint = findClickPoint;
+  });
+}
+
+async function queueCardPoint(page, index) {
+  let point = null;
+  for (let attempt = 0; attempt < 18 && point === null; attempt += 1) {
+    point = await page.evaluate((target) => globalThis.__queueCardPoint(target), index);
+    if (point === null) await page.waitForTimeout(100);
+  }
+  return point;
+}
+
+async function readQueuePanelSnapshot(page) {
+  return await page.evaluate(() => {
+    const probe = globalThis.window.__wallProbe ?? null;
+    const audio = document.querySelector('audio[data-mfr-audio]');
+    const playbar = document.querySelector('.playbar');
+    const panel = document.querySelector('.queue-panel');
+    const focusbar = document.querySelector('.focusbar');
+    const currentRow = document.querySelector('.queue-panel__item[aria-current="true"]');
+    const rectOf = (element) => {
+      if (!(element instanceof HTMLElement)) return null;
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+    };
+    return {
+      playbarTitle: document.querySelector('.playbar__title')?.textContent ?? null,
+      playbarArtist: document.querySelector('.playbar__artist')?.textContent ?? null,
+      playbarCurrent: document.querySelector('.playbar__time--current')?.textContent ?? null,
+      playbarDuration: document.querySelector('.playbar__time--duration')?.textContent ?? null,
+      playbarPercent:
+        Number(document.querySelector('.playbar__progress')?.getAttribute('aria-valuemax') ?? 0) > 0
+          ? (Number(document.querySelector('.playbar__progress')?.getAttribute('aria-valuenow') ?? 0) /
+              Number(document.querySelector('.playbar__progress')?.getAttribute('aria-valuemax') ?? 1)) *
+            100
+          : 0,
+      focusIndex: probe?.focusIndex ?? null,
+      focusTitle: probe?.focusTitle ?? null,
+      focusArtist: probe?.focusArtist ?? null,
+      focusbarTitle: document.querySelector('.focusbar__title')?.textContent ?? null,
+      focusPercent: Number(
+        document.querySelector('.focusbar__progress')?.getAttribute('aria-valuenow') ?? Number.NaN,
+      ),
+      queueTitle: document.querySelector('.queue-panel__title')?.textContent ?? null,
+      queueArtist: document.querySelector('.queue-panel__artist')?.textContent ?? null,
+      queueCurrent: document.querySelector('.queue-panel__current-time')?.textContent ?? null,
+      queueDuration: document.querySelector('.queue-panel__duration-time')?.textContent ?? null,
+      queuePercent:
+        Number(document.querySelector('.queue-panel__progress')?.getAttribute('aria-valuemax') ?? 0) > 0
+          ? (Number(document.querySelector('.queue-panel__progress')?.getAttribute('aria-valuenow') ?? 0) /
+              Number(document.querySelector('.queue-panel__progress')?.getAttribute('aria-valuemax') ?? 1)) *
+            100
+          : 0,
+      activeTitle: currentRow?.querySelector('.queue-panel__item-title')?.textContent ?? null,
+      order: [...document.querySelectorAll('.queue-panel__item-title')].map(
+        (element) => element.textContent,
+      ),
+      panelOpen: panel instanceof HTMLElement,
+      panelExpanded:
+        document
+          .querySelector('button[aria-label="播放队列"], button[aria-label="关闭播放队列"]')
+          ?.getAttribute('aria-expanded') ?? null,
+      panelRect: rectOf(panel),
+      focusRect: rectOf(focusbar),
+      playbarRect: rectOf(playbar),
+      activeElementLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+      currentTimeMs:
+        audio instanceof HTMLAudioElement && Number.isFinite(audio.currentTime)
+          ? Math.round(audio.currentTime * 1000)
+          : null,
+    };
+  });
+}
+
+async function waitForQueuePanelTrack(page, expected, timeout = 6000) {
+  await page.waitForFunction(
+    ({ name, artist }) => {
+      const probe = globalThis.window.__wallProbe;
+      const playbarTitle = document.querySelector('.playbar__title')?.textContent ?? null;
+      const queueTitle = document.querySelector('.queue-panel__title')?.textContent ?? null;
+      const activeTitle =
+        document.querySelector('.queue-panel__item[aria-current="true"] .queue-panel__item-title')
+          ?.textContent ?? null;
+      const focusTitle = document.querySelector('.focusbar__title')?.textContent ?? null;
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      return (
+        playbarTitle === name &&
+        queueTitle === name &&
+        activeTitle === name &&
+        focusTitle === `${name} - ${artist}` &&
+        probe?.focusTitle === name &&
+        audio instanceof HTMLAudioElement &&
+        audio.paused === false &&
+        audio.currentTime > 0.02 &&
+        audio.currentTime < 3
+      );
+    },
+    { name: expected.name, artist: expected.artists[0] },
+    { timeout, polling: 25 },
+  );
+}
+
 async function runPlaybar() {
   const stubTracks = buildPlaybarTracks();
   const result = {
@@ -2030,6 +2182,341 @@ async function runPlaybar() {
   return result;
 }
 
+async function runQueuePanel() {
+  const stubTracks = buildPlaybarTracks();
+  const result = {
+    ok: false,
+    scenario: 'queue-panel',
+    fpsLimit: QUEUE_PANEL_FPS_LIMIT,
+    opened: null,
+    initialSync: null,
+    fps: null,
+    frames: null,
+    sampleMs: null,
+    queueJump: null,
+    cardNextPlay: null,
+    queueItemNextPlay: null,
+    layout: null,
+    escapeClose: null,
+    consoleErrors: [],
+    evidence: ['artifacts/queue-panel.png'],
+    evidenceExists: false,
+  };
+  let session = null;
+  try {
+    session = await openDev();
+    const { page } = session;
+    page.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const url = message.location()?.url ?? '';
+      if (isClickNoise(message.text(), url)) return;
+      result.consoleErrors.push(`${message.text()} ${url}`);
+    });
+    page.on('pageerror', (error) => result.consoleErrors.push(error.message));
+
+    await loginWithFakeQr(page);
+    const wavUrls = stubTracks.map((_, index) =>
+      buildToneWavDataUrl(PLAYBAR_TONES_HZ[index], PLAYBAR_TONE_SECONDS),
+    );
+    const streamRequests = [];
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.route('**/api/library', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (request.method() === 'GET' && url.pathname === '/api/library') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ playlists: [], tracks: stubTracks, updatedAt: 1 }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.route('**/api/tracks/*/stream', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const match = /^\/api\/tracks\/([^/]+)\/stream$/.exec(url.pathname);
+      const trackId = match === null ? null : decodeURIComponent(match[1]);
+      streamRequests.push({ trackId, at: Date.now() });
+      const index = trackId === null ? -1 : stubTracks.findIndex((track) => track.id === trackId);
+      if (index < 0) {
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'trackNotFound' }),
+        });
+        return;
+      }
+      if (!stubTracks[index].playable) {
+        await route.fulfill({
+          status: 422,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { kind: 'unplayable', message: '该歌曲不可播放' } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          url: wavUrls[index],
+          expiresAt: Date.now() + 300_000,
+          quality: 'high',
+        }),
+      });
+    });
+
+    await page.reload({ waitUntil: 'commit' });
+    await page.waitForFunction(
+      (expected) => globalThis.document.querySelector('#server-status')?.textContent?.trim() === expected,
+      CONNECTED_TEXT,
+      { timeout: STATUS_TIMEOUT_MS, polling: 50 },
+    );
+    await page.waitForFunction(
+      (expected) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.trackCount === expected &&
+          wall.cardCount === 120 &&
+          wall.coverLoaded >= expected &&
+          wall.labelCount > 0
+        );
+      },
+      PLAYBAR_TRACK_COUNT,
+      { timeout: 20_000, polling: 100 },
+    );
+    await page.waitForTimeout(350);
+    await installCardPointHelpers(page);
+
+    const startIndex = 1;
+    const startPoint = await queueCardPoint(page, startIndex);
+    if (startPoint === null) throw new Error('playable card for queue scenario was not clickable');
+    await page.mouse.click(startPoint.x, startPoint.y);
+    await waitForPlaybarTrack(page, { track: stubTracks[startIndex], index: startIndex });
+
+    await page.locator('button[aria-label="播放队列"]').click();
+    await page.waitForSelector('.queue-panel');
+    await waitForQueuePanelTrack(page, stubTracks[startIndex]);
+    await page.waitForTimeout(120);
+
+    const initial = await readQueuePanelSnapshot(page);
+    result.opened = {
+      panelOpen: initial.panelOpen,
+      expanded: initial.panelExpanded,
+      order: initial.order,
+      activeTitle: initial.activeTitle,
+    };
+    result.initialSync = {
+      title: initial.playbarTitle,
+      focusTitle: initial.focusTitle,
+      focusbarTitle: initial.focusbarTitle,
+      queueTitle: initial.queueTitle,
+      current: initial.playbarCurrent,
+      queueCurrent: initial.queueCurrent,
+      duration: initial.playbarDuration,
+      queueDuration: initial.queueDuration,
+      playbarPercent: initial.playbarPercent,
+      queuePercent: initial.queuePercent,
+      focusPercent: initial.focusPercent,
+      matched:
+        initial.playbarTitle === initial.focusTitle &&
+        initial.playbarTitle === initial.queueTitle &&
+        initial.playbarTitle === initial.activeTitle &&
+        initial.focusbarTitle === `${initial.focusTitle} - ${initial.focusArtist}` &&
+        initial.playbarCurrent === initial.queueCurrent &&
+        initial.playbarDuration === initial.queueDuration &&
+        Math.abs(initial.playbarPercent - initial.queuePercent) <= 0.2 &&
+        Math.abs(initial.playbarPercent - initial.focusPercent) <= 1.1,
+    };
+
+    const fpsSample = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const timestamps = [];
+          const start = performance.now();
+          const tick = (now) => {
+            timestamps.push(now);
+            if (now - start >= 2000) {
+              const elapsed = timestamps[timestamps.length - 1] - timestamps[0];
+              resolve({
+                frames: timestamps.length,
+                elapsedMs: Math.round(elapsed),
+                fps: elapsed > 0 ? ((timestamps.length - 1) * 1000) / elapsed : 0,
+              });
+              return;
+            }
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+    result.frames = fpsSample.frames;
+    result.sampleMs = fpsSample.elapsedMs;
+    result.fps = Math.round(fpsSample.fps * 10) / 10;
+
+    const jumpTarget = stubTracks[4];
+    const requestsBeforeJump = streamRequests.length;
+    await page
+      .locator('.queue-panel button[aria-label="播放：播放条测试 5"]')
+      .click();
+    await waitForQueuePanelTrack(page, jumpTarget);
+    await page.waitForTimeout(80);
+    const afterJump = await readQueuePanelSnapshot(page);
+    result.queueJump = {
+      title: afterJump.playbarTitle,
+      queueTitle: afterJump.queueTitle,
+      activeTitle: afterJump.activeTitle,
+      focusTitle: afterJump.focusTitle,
+      current: afterJump.playbarCurrent,
+      queueCurrent: afterJump.queueCurrent,
+      duration: afterJump.playbarDuration,
+      queueDuration: afterJump.queueDuration,
+      requests: streamRequests.slice(requestsBeforeJump).map((entry) => entry.trackId),
+      panelStillOpen: afterJump.panelOpen,
+      order: afterJump.order,
+      matched:
+        afterJump.playbarTitle === jumpTarget.name &&
+        afterJump.queueTitle === jumpTarget.name &&
+        afterJump.activeTitle === jumpTarget.name &&
+        afterJump.focusTitle === jumpTarget.name &&
+        afterJump.playbarCurrent === afterJump.queueCurrent &&
+        afterJump.playbarDuration === afterJump.queueDuration &&
+        afterJump.panelOpen === true &&
+        streamRequests.length === requestsBeforeJump + 1 &&
+        streamRequests.at(-1)?.trackId === jumpTarget.id,
+    };
+
+    const cardTarget = stubTracks[3];
+    const cardPoint = await queueCardPoint(page, 3);
+    if (cardPoint === null) throw new Error('card for play-next context menu was not clickable');
+    await page.mouse.click(cardPoint.x, cardPoint.y, { button: 'right' });
+    await page.waitForSelector('.wall-card-menu:not([hidden])');
+    const menuTitle = await page.locator('.wall-card-menu__title').textContent();
+    await page.locator('.wall-card-menu__action').click();
+    const cardOrder = [stubTracks[1].name, stubTracks[4].name, stubTracks[3].name, stubTracks[0].name];
+    await page.waitForFunction(
+      (expected) =>
+        [...document.querySelectorAll('.queue-panel__item-title')]
+          .map((element) => element.textContent)
+          .join('|') === expected,
+      cardOrder.join('|'),
+      { timeout: 3000, polling: 50 },
+    );
+    const afterCard = await readQueuePanelSnapshot(page);
+    await page.locator('button[aria-label="下一首"]').click();
+    await waitForQueuePanelTrack(page, cardTarget);
+    const afterCardNext = await readQueuePanelSnapshot(page);
+    result.cardNextPlay = {
+      menuTitle,
+      menuClosed: (await page.locator('.wall-card-menu:not([hidden])').count()) === 0,
+      orderAfterArrange: afterCard.order,
+      nextTitle: afterCardNext.playbarTitle,
+      nextQueueTitle: afterCardNext.queueTitle,
+      nextActiveTitle: afterCardNext.activeTitle,
+      nextFocusTitle: afterCardNext.focusTitle,
+      matched:
+        menuTitle === `${cardTarget.name} · ${cardTarget.artists[0]}` &&
+        afterCard.order.join('|') === cardOrder.join('|') &&
+        afterCardNext.playbarTitle === cardTarget.name &&
+        afterCardNext.queueTitle === cardTarget.name &&
+        afterCardNext.activeTitle === cardTarget.name &&
+        afterCardNext.focusTitle === cardTarget.name,
+    };
+
+    await page
+      .locator('.queue-panel button[aria-label="下一首播放：播放条测试 2"]')
+      .click();
+    const queueOrder = [stubTracks[4].name, stubTracks[3].name, stubTracks[1].name, stubTracks[0].name];
+    await page.waitForFunction(
+      (expected) =>
+        [...document.querySelectorAll('.queue-panel__item-title')]
+          .map((element) => element.textContent)
+          .join('|') === expected,
+      queueOrder.join('|'),
+      { timeout: 3000, polling: 50 },
+    );
+    const afterQueueArrange = await readQueuePanelSnapshot(page);
+    await page.locator('button[aria-label="下一首"]').click();
+    await waitForQueuePanelTrack(page, stubTracks[1]);
+    const afterQueueNext = await readQueuePanelSnapshot(page);
+    result.queueItemNextPlay = {
+      orderAfterArrange: afterQueueArrange.order,
+      nextTitle: afterQueueNext.playbarTitle,
+      nextQueueTitle: afterQueueNext.queueTitle,
+      nextActiveTitle: afterQueueNext.activeTitle,
+      nextFocusTitle: afterQueueNext.focusTitle,
+      matched:
+        afterQueueArrange.order.join('|') === queueOrder.join('|') &&
+        afterQueueNext.playbarTitle === stubTracks[1].name &&
+        afterQueueNext.queueTitle === stubTracks[1].name &&
+        afterQueueNext.activeTitle === stubTracks[1].name &&
+        afterQueueNext.focusTitle === stubTracks[1].name,
+    };
+
+    const layout = await readQueuePanelSnapshot(page);
+    const overlaps = (a, b) =>
+      a !== null && b !== null && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    result.layout = {
+      panel: layout.panelRect,
+      playbar: layout.playbarRect,
+      focusbar: layout.focusRect,
+      noOverlap:
+        !overlaps(layout.panelRect, layout.playbarRect) &&
+        !overlaps(layout.panelRect, layout.focusRect),
+    };
+
+    mkdirSync(artifactsDir, { recursive: true });
+    await page.screenshot({ path: queuePanelScreenshotPath });
+
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('.queue-panel') === null);
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '播放队列',
+      null,
+      { timeout: 2000, polling: 25 },
+    );
+    const afterClose = await readQueuePanelSnapshot(page);
+    result.escapeClose = {
+      panelClosed: !afterClose.panelOpen,
+      expanded: afterClose.panelExpanded,
+      focusRestored: afterClose.activeElementLabel === '播放队列',
+    };
+
+    result.ok =
+      result.opened.panelOpen === true &&
+      result.opened.expanded === 'true' &&
+      result.opened.order.join('|') ===
+        [stubTracks[1].name, stubTracks[3].name, stubTracks[4].name, stubTracks[0].name].join('|') &&
+      result.opened.activeTitle === stubTracks[1].name &&
+      result.initialSync.matched === true &&
+      result.fps !== null &&
+      result.fps >= QUEUE_PANEL_FPS_LIMIT &&
+      result.queueJump.matched === true &&
+      result.cardNextPlay.matched === true &&
+      result.queueItemNextPlay.matched === true &&
+      result.layout.noOverlap === true &&
+      result.escapeClose.panelClosed === true &&
+      result.escapeClose.expanded === 'false' &&
+      result.escapeClose.focusRestored === true &&
+      result.consoleErrors.length === 0 &&
+      existsSync(queuePanelScreenshotPath);
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : String(error);
+    result.ok = false;
+  } finally {
+    if (session !== null) {
+      await session.browser.close().catch(() => {});
+      session.dev.stop();
+      await rm(session.dataDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  result.evidenceExists = existsSync(queuePanelScreenshotPath);
+  result.ok = result.ok && result.evidenceExists;
+  return result;
+}
+
 async function main() {
   const [scenario, ...rest] = process.argv.slice(2);
   const named = scenario === 'app' && rest.includes('--scenario') ? rest[rest.indexOf('--scenario') + 1] : null;
@@ -2040,6 +2527,7 @@ async function main() {
     importing: runImporting,
     'click-to-sound': runClickToSound,
     playbar: runPlaybar,
+    'queue-panel': runQueuePanel,
   };
   const runner = scenario === 'boot' ? runners.boot : named === null ? undefined : runners[named];
   if (runner === undefined) {
