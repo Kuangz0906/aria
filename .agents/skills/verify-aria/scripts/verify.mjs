@@ -1395,6 +1395,7 @@ async function runPlaybar() {
     seekP95Ms: null,
     seekMaxMs: null,
     volumeMute: null,
+    keyboardIsolation: null,
     autoNext: [],
     roamWhilePlaying: null,
     retryAfterRoam: null,
@@ -1974,6 +1975,122 @@ async function runPlaybar() {
         Math.abs(volumeSnapshot.audio.volume - 0.4) < 0.005,
     };
 
+    // Left/right arrows belong to the focused control or open dialog. They
+    // must not leak through to the global wall navigation shortcut.
+    const beforeVolumeKey = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+      };
+    });
+    await page.locator('input.playbar__volume').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(
+      () => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        const input = document.querySelector('input.playbar__volume');
+        return (
+          audio instanceof HTMLAudioElement &&
+          Math.abs(audio.volume - 0.41) < 0.006 &&
+          input instanceof HTMLInputElement &&
+          input.value === '41'
+        );
+      },
+      null,
+      { timeout: 1000, polling: 20 },
+    );
+    const afterVolumeKey = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      const input = document.querySelector('input.playbar__volume');
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+        volumeValue: input instanceof HTMLInputElement ? input.value : null,
+        volume: audio instanceof HTMLAudioElement ? audio.volume : null,
+      };
+    });
+
+    const progressKeyBefore = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+        time: audio instanceof HTMLAudioElement ? audio.currentTime : null,
+      };
+    });
+    await page.locator('.playbar__progress').focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(
+      (beforeTime) => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        return audio instanceof HTMLAudioElement && audio.currentTime < beforeTime - 3;
+      },
+      progressKeyBefore.time,
+      { timeout: 1000, polling: 20 },
+    );
+    const progressKeyAfter = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+        time: audio instanceof HTMLAudioElement ? audio.currentTime : null,
+      };
+    });
+
+    const dialogKeyBefore = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+      };
+    });
+    await page.locator('.account-entry').click();
+    await page.locator('.account-page').waitFor({ state: 'visible', timeout: 1000 });
+    await page.waitForFunction(
+      () => document.activeElement?.classList.contains('account-page__close') === true,
+      null,
+      { timeout: 1000, polling: 20 },
+    );
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(60);
+    const dialogKeyAfter = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+        closeFocused: document.activeElement?.classList.contains('account-page__close') === true,
+      };
+    });
+    await page.keyboard.press('Escape');
+    await page.locator('.account-page').waitFor({ state: 'detached', timeout: 1000 });
+    result.keyboardIsolation = {
+      volumeAction:
+        afterVolumeKey.volumeValue === '41' &&
+        typeof afterVolumeKey.volume === 'number' &&
+        Math.abs(afterVolumeKey.volume - 0.41) < 0.006,
+      volumeWallUntouched:
+        afterVolumeKey.focusIndex === beforeVolumeKey.focusIndex &&
+        beforeVolumeKey.transitioning === false &&
+        afterVolumeKey.transitioning === false,
+      progressAction:
+        progressKeyBefore.time !== null &&
+        progressKeyAfter.time !== null &&
+        progressKeyAfter.time < progressKeyBefore.time - 3,
+      progressWallUntouched:
+        progressKeyAfter.focusIndex === progressKeyBefore.focusIndex &&
+        progressKeyBefore.transitioning === false &&
+        progressKeyAfter.transitioning === false,
+      dialogFocused: dialogKeyAfter.closeFocused,
+      dialogWallUntouched:
+        dialogKeyAfter.focusIndex === dialogKeyBefore.focusIndex &&
+        dialogKeyBefore.transitioning === false &&
+        dialogKeyAfter.transitioning === false,
+    };
+
     // layout: playbar below focusbar without overlap, inside viewport
     const layout = (await readPlaybarSnapshot(page)).layout;
     result.layout = {
@@ -2223,6 +2340,12 @@ async function runPlaybar() {
       result.seekMaxMs !== null &&
       result.seekMaxMs <= PLAYBAR_SEEK_LIMIT_MS &&
       result.volumeMute?.matched === true &&
+      result.keyboardIsolation?.volumeAction === true &&
+      result.keyboardIsolation?.volumeWallUntouched === true &&
+      result.keyboardIsolation?.progressAction === true &&
+      result.keyboardIsolation?.progressWallUntouched === true &&
+      result.keyboardIsolation?.dialogFocused === true &&
+      result.keyboardIsolation?.dialogWallUntouched === true &&
       result.layout?.noOverlap === true &&
       result.autoNext.length === 2 &&
       result.autoNext.every((entry) => entry.matched) &&

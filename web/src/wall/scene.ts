@@ -718,6 +718,7 @@ export function mountWall(
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
       if (hasWall) {
@@ -742,9 +743,31 @@ export function mountWall(
     updateLabels();
   }
 
+  function shouldIgnoreWallNavigationKey(event: KeyboardEvent): boolean {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return true;
+    }
+    if (document.querySelector('[role="dialog"]') !== null) return true;
+    if (!(event.target instanceof Element)) return false;
+    return (
+      event.target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), ' +
+          '[role="slider"], [role="spinbutton"], [role="textbox"], [role="combobox"], [role="listbox"]',
+      ) !== null
+    );
+  }
+
   function onKeyDown(event: KeyboardEvent): void {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     if (gesture?.dragging === true) return;
+    if (shouldIgnoreWallNavigationKey(event)) return;
     event.preventDefault();
     setFocusAt(focusIndex + (event.key === 'ArrowRight' ? 1 : -1));
   }
@@ -859,6 +882,12 @@ export function mountWall(
     finishGesture(event.clientX, event.clientY, performance.now(), true);
   }
 
+  function onWindowBlur(): void {
+    const active = gesture;
+    if (active === null) return;
+    finishGesture(active.lastX, active.startY, performance.now(), true);
+  }
+
   function onWheel(event: WheelEvent): void {
     if (event.ctrlKey || gesture?.dragging === true) return;
     const pixels = wheelAxisPixels(event.deltaX, event.deltaY, event.deltaMode);
@@ -885,6 +914,7 @@ export function mountWall(
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerCancel);
+  window.addEventListener('blur', onWindowBlur);
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);
   const frame = (): void => {

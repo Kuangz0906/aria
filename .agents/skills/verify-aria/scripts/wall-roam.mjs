@@ -168,6 +168,7 @@ async function run() {
     fpsLimit: FPS_LIMIT,
     fling: null,
     sustainedDrag: null,
+    blurCancel: null,
     tap: null,
     cardClick: null,
     wheelHorizontal: null,
@@ -280,6 +281,38 @@ async function run() {
       focusClearedDuringDrag: duringSustained.focusOutlined === false,
       focusSettled: afterSustained.focusOutlined && afterSustained.focusVisible,
       focusEvents: afterSustained.events - beforeSustained.events,
+    };
+
+    // Losing the window during a drag must finish the gesture and refocus the
+    // nearest card instead of leaving the wall stuck in a half-finished roam.
+    const beforeBlur = await readState(page);
+    await page.mouse.move(820, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 5; step += 1) {
+      await page.mouse.move(820 - step * 30, 400);
+      await page.waitForTimeout(16);
+    }
+    const duringBlur = await readState(page);
+    await page.evaluate(() => {
+      globalThis.window.dispatchEvent(new Event('blur'));
+    });
+    await waitForSettle(page, beforeBlur.events + 1);
+    const afterBlur = await readState(page);
+    await page.mouse.up();
+    await page.waitForTimeout(180);
+    const afterBlurRelease = await readState(page);
+    result.blurCancel = {
+      changedDuringDrag: duringBlur.angle !== beforeBlur.angle,
+      focusClearedDuringDrag:
+        duringBlur.focusOutlined === false && duringBlur.transitioning === false,
+      events: afterBlur.events - beforeBlur.events,
+      focusSettled:
+        afterBlur.focusOutlined && afterBlur.focusVisible && afterBlur.transitioning === false,
+      stableAfterRelease:
+        afterBlurRelease.angle === afterBlur.angle &&
+        afterBlurRelease.focusIndex === afterBlur.focusIndex &&
+        afterBlurRelease.events === afterBlur.events &&
+        afterBlurRelease.transitioning === false,
     };
 
     // A move below the five pixel threshold stays a click and keeps the current focus while moving.
@@ -427,6 +460,11 @@ async function run() {
       result.sustainedDrag.focusEvents === 1 &&
       result.sustainedDrag.fps !== null &&
       result.sustainedDrag.fps >= FPS_LIMIT &&
+      result.blurCancel.changedDuringDrag &&
+      result.blurCancel.focusClearedDuringDrag &&
+      result.blurCancel.events === 1 &&
+      result.blurCancel.focusSettled &&
+      result.blurCancel.stableAfterRelease &&
       result.tap.events === 1 &&
       result.tap.stayedFocusedDuringMove &&
       result.tap.focusIndexUnchanged &&
