@@ -145,6 +145,14 @@ describe('planCoverLoads', () => {
     expect(wide.every((request) => request.tier === 'large')).toBe(true);
   });
 
+  it('can force one tier for a dedicated loading pass', () => {
+    const poses = [pose(0, 0.1), pose(1, 0.8)];
+    const small = planCoverLoads({ ...base, poses, tierOverride: 'small' });
+    const large = planCoverLoads({ ...base, poses, tierOverride: 'large' });
+    expect(small.every((request) => request.tier === 'small')).toBe(true);
+    expect(large.every((request) => request.tier === 'large')).toBe(true);
+  });
+
   it('drops poses beyond maxDistance', () => {
     const result = planCoverLoads({
       ...base,

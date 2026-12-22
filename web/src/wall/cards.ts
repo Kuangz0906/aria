@@ -87,12 +87,25 @@ export interface WallCards {
     opacity: Float32Array;
     commit: () => void;
   };
+  detail: {
+    uvOffset: Float32Array;
+    uvScale: Float32Array;
+    opacity: Float32Array;
+    commit: () => void;
+  };
+  hero: {
+    setImage: (index: number, image: CanvasImageSource, grey: number) => void;
+  };
   setFocusWeights: (weights: FocusWeights, focusAngle: number) => void;
   outlineVisible: () => boolean;
   dispose: () => void;
 }
 
-export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCards {
+export function createCards(
+  layout: WallLayout,
+  coverAtlas: CoverAtlas,
+  detailAtlas: CoverAtlas,
+): WallCards {
   const brightness = createBrightnessUniforms({ fadeDistance: layout.angularStep * 6 });
   const geometry = new THREE.BoxGeometry(layout.cardWidth, layout.cardHeight, CARD_DEPTH);
   geometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
@@ -106,22 +119,33 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   coverGeometry.setAttribute('aAngle', createAngleAttribute(layout.poses));
   coverGeometry.setAttribute('aGrey', createGreyAttribute(layout.poses));
   const coverMaterial = new THREE.ShaderMaterial({
-    uniforms: { map: { value: coverAtlas.texture }, ...brightness },
+    uniforms: {
+      map: { value: coverAtlas.texture },
+      detailMap: { value: detailAtlas.texture },
+      ...brightness,
+    },
     vertexShader: `
       attribute vec2 uvOffset;
       attribute vec2 uvScale;
       attribute float instanceOpacity;
+      attribute vec2 detailUvOffset;
+      attribute vec2 detailUvScale;
+      attribute float detailOpacity;
       attribute float aAngle;
       attribute float aGrey;
       ${BRIGHTNESS_UNIFORM_DECL}
       varying vec2 vUv;
+      varying vec2 vDetailUv;
       varying float vOpacity;
+      varying float vDetailOpacity;
       varying float vBrightness;
       varying float vGrey;
       ${BRIGHTNESS_GLSL}
       void main() {
         vUv = uvOffset + uv * uvScale;
+        vDetailUv = detailUvOffset + uv * detailUvScale;
         vOpacity = instanceOpacity;
+        vDetailOpacity = detailOpacity;
         vGrey = aGrey;
         vBrightness = focusBrightness(aAngle, uFocusAngle, uFadeDistance, uMinBrightness);
         gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
@@ -129,13 +153,20 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     `,
     fragmentShader: `
       uniform sampler2D map;
+      uniform sampler2D detailMap;
       varying vec2 vUv;
+      varying vec2 vDetailUv;
       varying float vOpacity;
+      varying float vDetailOpacity;
       varying float vBrightness;
       varying float vGrey;
       void main() {
-        vec4 texel = texture2D(map, vUv);
-        float alpha = texel.a * vOpacity;
+        vec4 base = texture2D(map, vUv);
+        vec4 detail = vec4(0.0);
+        if (vDetailOpacity > 0.001) detail = texture2D(detailMap, vDetailUv);
+        float detailMix = clamp(vDetailOpacity * detail.a, 0.0, 1.0);
+        vec4 texel = mix(base, detail, detailMix);
+        float alpha = max(base.a * vOpacity, detailMix);
         if (alpha < 0.02) discard;
         float luma = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
         vec3 color = mix(texel.rgb, vec3(luma), vGrey) * mix(1.0, ${UNPLAYABLE_DIM.toFixed(2)}, vGrey);
@@ -149,9 +180,15 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   const coverUvOffsetAttribute = new THREE.InstancedBufferAttribute(coverAtlas.uvOffset, 2);
   const coverUvScaleAttribute = new THREE.InstancedBufferAttribute(coverAtlas.uvScale, 2);
   const coverOpacityAttribute = new THREE.InstancedBufferAttribute(coverAtlas.opacity, 1);
+  const detailUvOffsetAttribute = new THREE.InstancedBufferAttribute(detailAtlas.uvOffset, 2);
+  const detailUvScaleAttribute = new THREE.InstancedBufferAttribute(detailAtlas.uvScale, 2);
+  const detailOpacityAttribute = new THREE.InstancedBufferAttribute(detailAtlas.opacity, 1);
   coverGeometry.setAttribute('uvOffset', coverUvOffsetAttribute);
   coverGeometry.setAttribute('uvScale', coverUvScaleAttribute);
   coverGeometry.setAttribute('instanceOpacity', coverOpacityAttribute);
+  coverGeometry.setAttribute('detailUvOffset', detailUvOffsetAttribute);
+  coverGeometry.setAttribute('detailUvScale', detailUvScaleAttribute);
+  coverGeometry.setAttribute('detailOpacity', detailOpacityAttribute);
 
   const texture = noteTexture();
   const noteGeometry = new THREE.PlaneGeometry(NOTE_SIZE, NOTE_SIZE);
@@ -164,6 +201,49 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   const notes = new THREE.InstancedMesh(noteGeometry, noteMaterial, layout.poses.length);
   notes.renderOrder = 1;
   covers.renderOrder = 2;
+
+  const heroTexture = new THREE.Texture();
+  heroTexture.colorSpace = THREE.SRGBColorSpace;
+  heroTexture.generateMipmaps = true;
+  heroTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  heroTexture.magFilter = THREE.LinearFilter;
+  const heroGeometry = new THREE.PlaneGeometry(layout.cardWidth, layout.cardHeight);
+  const heroMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: heroTexture },
+      uOpacity: { value: 0 },
+      uGrey: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uOpacity;
+      uniform float uGrey;
+      varying vec2 vUv;
+      void main() {
+        vec4 texel = texture2D(uMap, vUv);
+        float alpha = texel.a * uOpacity;
+        if (alpha < 0.02) discard;
+        float luma = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 color = mix(texel.rgb, vec3(luma), uGrey) * mix(1.0, ${UNPLAYABLE_DIM.toFixed(2)}, uGrey);
+        gl_FragColor = vec4(color, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+  const hero = new THREE.Mesh(heroGeometry, heroMaterial);
+  hero.visible = false;
+  hero.renderOrder = 3;
+  hero.matrixAutoUpdate = false;
+  let heroReady = false;
+  let heroIndex: number | null = null;
 
   for (let index = 0; index < layout.poses.length; index += 1) {
     const pose = layout.poses[index];
@@ -184,6 +264,7 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   group.add(cards);
   group.add(covers);
   group.add(notes);
+  group.add(hero);
   group.add(outline.mesh);
 
   let weights = new Map<number, number>();
@@ -215,16 +296,28 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     const pose = entry === undefined ? undefined : layout.poses[entry[0]];
     if (entry === undefined || pose === undefined) {
       outline.setVisible(false);
+      hero.visible = false;
     } else {
       const weight = entry[1];
+      const scale = focusScaleAt(weight);
+      const advance = focusAdvanceAt(weight);
+      const heightOffset = focusHeightOffsetAt(pose.y, weight);
       outline.setFocusPose(
         pose,
-        focusScaleAt(weight),
-        focusAdvanceAt(weight),
-        focusHeightOffsetAt(pose.y, weight),
+        scale,
+        advance,
+        heightOffset,
       );
       outline.setOpacity(weight);
       outline.setVisible(true);
+      hero.visible = heroReady && heroIndex === entry[0] && weight > 0.0001;
+      if (hero.visible) {
+        hero.matrix.copy(
+          instanceMatrix(pose, advance + (COVER_DEPTH + 0.003) * scale, heightOffset, scale),
+        );
+        hero.matrixWorldNeedsUpdate = true;
+        heroMaterial.uniforms.uOpacity.value = weight;
+      }
     }
     brightness.uFocusAngle.value = focusAngle;
     cards.instanceMatrix.needsUpdate = true;
@@ -244,6 +337,25 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
         coverOpacityAttribute.needsUpdate = true;
       },
     },
+    detail: {
+      uvOffset: detailAtlas.uvOffset,
+      uvScale: detailAtlas.uvScale,
+      opacity: detailAtlas.opacity,
+      commit(): void {
+        detailUvOffsetAttribute.needsUpdate = true;
+        detailUvScaleAttribute.needsUpdate = true;
+        detailOpacityAttribute.needsUpdate = true;
+      },
+    },
+    hero: {
+      setImage(index: number, image: CanvasImageSource, grey: number): void {
+        heroTexture.image = image;
+        heroTexture.needsUpdate = true;
+        heroMaterial.uniforms.uGrey.value = grey;
+        heroReady = true;
+        heroIndex = index;
+      },
+    },
     setFocusWeights,
     outlineVisible: () => outline.mesh.visible,
     dispose() {
@@ -254,6 +366,9 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
       noteGeometry.dispose();
       noteMaterial.dispose();
       texture.dispose();
+      heroGeometry.dispose();
+      heroMaterial.dispose();
+      heroTexture.dispose();
       outline.dispose();
     },
   };

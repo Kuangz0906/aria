@@ -176,7 +176,8 @@
 ### `GET /api/cover?url=<绝对 URL>&size=s|l`
 
 - 200：上游图片二进制，`Content-Type` 透传，`Cache-Control: no-store`（不做磁盘缓存）。
-- `size` 可省略，默认按小图处理；只接受 `s` 或 `l`。
+- `size` 可省略，省略时按原 URL 转发；只接受 `s` 或 `l`。
+- QQ 封面地址中的 `T002R<宽>x<高>M` 会按尺寸改写：`s` → `T002R300x300M`，`l` → `T002R800x800M`；其他上游地址原样转发。因此旧曲库中保存的 300px QQ 地址也能通过 `size=l` 取到 800px 原图。
 - 8 秒超时。
 - 400：`{ "error": { "kind": "invalidUrl", "message": string } }`，包括缺 `url`、非法 `size`、相对地址、非 `http(s)`、回环/私网/链路本地主机（`localhost`、`*.localhost`、`0.0.0.0`、`::`、`::1`、`0.0.0.0/8`、`10/8`、`127/8`、`172.16/12`、`192.168/16`、`169.254/16`）。
 - 502：`{ "error": { "kind": "upstreamFailed", "message": string } }`（上游非 2xx 或网络失败）

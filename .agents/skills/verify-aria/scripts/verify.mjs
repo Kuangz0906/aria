@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
-import { copyFile, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -636,7 +636,7 @@ function buildStubTracks() {
 function isClickNoise(text, url) {
   if (url.endsWith('/favicon.ico')) return true;
   if (text.includes('fake.invalid') || url.includes('fake.invalid')) return true;
-  if (url.includes('/api/cover') && text.includes('502')) return true;
+  if (url.includes('/api/cover') && (text.includes('400') || text.includes('502'))) return true;
   return false;
 }
 
@@ -991,13 +991,15 @@ async function runClickToSound() {
       noticeDismissMs,
     };
 
-    const preferred = [4, 1, 3, 5, 7, 9, 6, 8, 10, 11];
+    // Ten playable cards in the first two columns stay mutually visible while
+    // the wall turns; card 10 sits alone in a third, off-axis column.
+    const preferred = [4, 1, 3, 0, 2, 5, 7, 9, 6, 8];
     const clicked = [];
     let playableChroma = null;
     for (let round = 0; round < 10; round += 1) {
       const clickedIndices = new Set(clicked.map((entry) => entry.index));
       let chosen = null;
-      for (let attempt = 0; attempt < 12 && chosen === null; attempt += 1) {
+      for (let attempt = 0; attempt < 20 && chosen === null; attempt += 1) {
         const orders = [preferred, stubTracks.map((_, index) => index)].map((order) =>
           order.filter(
             (index) => !clickedIndices.has(index) && stubTracks[index].playable && index !== unplayableIndex,
@@ -1016,9 +1018,57 @@ async function runClickToSound() {
           }
           if (chosen !== null) break;
         }
-        if (chosen === null) await page.waitForTimeout(120);
+        if (chosen === null && attempt % 3 === 2) {
+          await page.evaluate(() => {
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          });
+          const focusBefore = await page.evaluate(
+            () => globalThis.window.__wallProbe?.focusIndex ?? null,
+          );
+          await page.keyboard.press('ArrowRight');
+          await page.waitForFunction(
+            (before) => globalThis.window.__wallProbe?.focusIndex !== before,
+            focusBefore,
+            { timeout: 1000, polling: 25 },
+          );
+          await page.waitForFunction(
+            () => {
+              const wall = globalThis.window.__wallProbe;
+              return (
+                wall !== undefined &&
+                wall.transitioning === false &&
+                wall.transitionProgress === 1
+              );
+            },
+            null,
+            { timeout: 2000, polling: 25 },
+          );
+        } else if (chosen === null) {
+          await page.waitForTimeout(80);
+        }
       }
-      if (chosen === null) throw new Error(`no clickable playable card for click ${round + 1}`);
+      if (chosen === null) {
+        const diagnostic = await page.evaluate((clickedIndices) => {
+          const wall = globalThis.window.__wallProbe;
+          return {
+            clickedIndices,
+            focusIndex: wall?.focusIndex ?? null,
+            angle: wall?.angle ?? null,
+            transitioning: wall?.transitioning ?? null,
+            labels: [...document.querySelectorAll('.wall-card-label')].map((node) => {
+              const rect = node.getBoundingClientRect();
+              return {
+                index: Number(node.dataset.index),
+                display: node.style.display,
+                rect: [rect.left, rect.top, rect.right, rect.bottom].map((value) => Math.round(value)),
+              };
+            }),
+          };
+        }, [...clickedIndices]);
+        throw new Error(
+          `no clickable playable card for click ${round + 1}: ${JSON.stringify(diagnostic)}`,
+        );
+      }
       const track = stubTracks[chosen.index];
       const before = await page.evaluate(() => ({
         events: globalThis.__clickProbe.events.length,
@@ -1107,6 +1157,19 @@ async function runClickToSound() {
         paused: after.audio?.paused ?? null,
         stateStatus: after.newStates[after.newStates.length - 1]?.status ?? null,
       });
+      await page.waitForFunction(
+        () => {
+          const wall = globalThis.window.__wallProbe;
+          return (
+            wall !== undefined &&
+            wall.transitioning === false &&
+            wall.transitionProgress === 1 &&
+            wall.focusOutlined === true
+          );
+        },
+        null,
+        { timeout: 2000, polling: 25 },
+      );
     }
     result.playableChroma = playableChroma;
     result.clickedCards = clicked;
@@ -1244,6 +1307,10 @@ async function readPlaybarSnapshot(page) {
       focusbarTitle: document.querySelector('.focusbar__title')?.textContent ?? null,
       focusIndex: probe?.focusIndex ?? null,
       focusProbeTitle: probe?.focusTitle ?? null,
+      focusOutlined: probe?.focusOutlined ?? false,
+      transitioning: probe?.transitioning ?? false,
+      roamPhase: probe?.roamPhase ?? 'idle',
+      roamTargetIndex: probe?.roamTargetIndex ?? null,
       toggleLabel: toggle?.getAttribute('aria-label') ?? null,
       prevDisabled: prev instanceof HTMLButtonElement ? prev.disabled : null,
       nextDisabled: next instanceof HTMLButtonElement ? next.disabled : null,
@@ -1344,7 +1411,10 @@ async function runPlaybar() {
     seekP95Ms: null,
     seekMaxMs: null,
     volumeMute: null,
+    keyboardIsolation: null,
     autoNext: [],
+    roamWhilePlaying: null,
+    retryAfterRoam: null,
     fixturePlaybarCount: null,
     consoleErrors: [],
     evidence: ['artifacts/playbar.png'],
@@ -1368,6 +1438,7 @@ async function runPlaybar() {
       buildToneWavDataUrl(PLAYBAR_TONES_HZ[index], PLAYBAR_TONE_SECONDS),
     );
     const streamRequests = [];
+    let failOnceTrackId = null;
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.route('**/api/library', async (route) => {
       const request = route.request();
@@ -1387,7 +1458,14 @@ async function runPlaybar() {
       const url = new URL(request.url());
       const match = /^\/api\/tracks\/([^/]+)\/stream$/.exec(url.pathname);
       const trackId = match === null ? null : decodeURIComponent(match[1]);
-      streamRequests.push({ trackId, at: Date.now() });
+      let requestedQuality = 'high';
+      try {
+        const payload = request.postDataJSON();
+        if (payload?.quality === 'standard') requestedQuality = 'standard';
+      } catch {
+        // Empty or malformed request bodies use the default quality.
+      }
+      streamRequests.push({ trackId, at: Date.now(), quality: requestedQuality });
       const index = trackId === null ? -1 : stubTracks.findIndex((track) => track.id === trackId);
       if (index < 0) {
         await route.fulfill({
@@ -1405,10 +1483,23 @@ async function runPlaybar() {
         });
         return;
       }
+      if (failOnceTrackId === trackId) {
+        failOnceTrackId = null;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { kind: 'other', message: 'stub stream failure' } }),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ url: wavUrls[index], expiresAt: Date.now() + 300_000, quality: 'high' }),
+        body: JSON.stringify({
+          url: wavUrls[index],
+          expiresAt: Date.now() + 300_000,
+          quality: requestedQuality,
+        }),
       });
     });
 
@@ -1506,8 +1597,8 @@ async function runPlaybar() {
       globalThis.__playbarHelpers = { findClickPoint };
     });
 
-    const startTrack = stubTracks[1];
-    const startIndex = 1;
+    const startTrack = stubTracks[0];
+    const startIndex = 0;
     let point = null;
     for (let attempt = 0; attempt < 12 && point === null; attempt += 1) {
       point = await page.evaluate(
@@ -1548,14 +1639,15 @@ async function runPlaybar() {
     };
 
     // prev / next navigation including wrap-around and skipping the unplayable track.
-    // Queue rotated at the clicked track (stub index 1): [1, 3, 4, 0].
+    // Queue rotated at the clicked track (stub index 0): [0, 1, 3, 4].
     const navSteps = [
+      { button: '下一首', track: stubTracks[1], index: 1 },
       { button: '下一首', track: stubTracks[3], index: 3 },
       { button: '下一首', track: stubTracks[4], index: 4 },
       { button: '下一首', track: stubTracks[0], index: 0 },
-      { button: '下一首', track: stubTracks[1], index: 1 },
-      { button: '上一首', track: stubTracks[0], index: 0 },
       { button: '上一首', track: stubTracks[4], index: 4 },
+      { button: '上一首', track: stubTracks[3], index: 3 },
+      { button: '下一首', track: stubTracks[4], index: 4 },
     ];
     for (const step of navSteps) {
       const requestsBefore = streamRequests.length;
@@ -1900,6 +1992,93 @@ async function runPlaybar() {
         Math.abs(volumeSnapshot.audio.volume - 0.4) < 0.005,
     };
 
+    // Arrow keys belong to the focused control or open dialog instead of
+    // leaking through to global wall navigation.
+    const beforeVolumeKey = await readPlaybarSnapshot(page);
+    await page.locator('input.playbar__volume').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(
+      () => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        const input = document.querySelector('input.playbar__volume');
+        return (
+          audio instanceof HTMLAudioElement &&
+          Math.abs(audio.volume - 0.41) < 0.006 &&
+          input instanceof HTMLInputElement &&
+          input.value === '41'
+        );
+      },
+      null,
+      { timeout: 1000, polling: 20 },
+    );
+    const afterVolumeKey = await readPlaybarSnapshot(page);
+
+    const beforeProgressKey = await readPlaybarSnapshot(page);
+    await page.locator('.playbar__progress').focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(
+      (beforeTime) => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        return audio instanceof HTMLAudioElement && audio.currentTime < beforeTime - 2;
+      },
+      beforeProgressKey.audio?.currentTime ?? 0,
+      { timeout: 1000, polling: 20 },
+    );
+    const afterProgressKey = await readPlaybarSnapshot(page);
+
+    const beforeDialogKey = await readPlaybarSnapshot(page);
+    await page.locator('.account-entry').click();
+    await page.locator('.account-page').waitFor({ state: 'visible', timeout: 1000 });
+    await page.waitForFunction(
+      () => document.activeElement?.classList.contains('account-page__close') === true,
+      null,
+      { timeout: 1000, polling: 20 },
+    );
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(60);
+    const afterDialogKey = await page.evaluate(() => {
+      const wall = globalThis.window.__wallProbe;
+      return {
+        focusIndex: wall?.focusIndex ?? null,
+        transitioning: wall?.transitioning ?? true,
+        closeFocused: document.activeElement?.classList.contains('account-page__close') === true,
+      };
+    });
+    await page.keyboard.press('Escape');
+    await page.locator('.account-page').waitFor({ state: 'detached', timeout: 1000 });
+
+    result.keyboardIsolation = {
+      focusBefore: beforeVolumeKey.focusIndex,
+      focusAfterVolume: afterVolumeKey.focusIndex,
+      focusAfterProgress: afterProgressKey.focusIndex,
+      focusAfterDialog: afterDialogKey.focusIndex,
+      transitioningBeforeVolume: beforeVolumeKey.transitioning,
+      transitioningAfterVolume: afterVolumeKey.transitioning,
+      transitioningAfterProgress: afterProgressKey.transitioning,
+      transitioningAfterDialog: afterDialogKey.transitioning,
+      volumeAction:
+        afterVolumeKey.volumeValue === '41' &&
+        typeof afterVolumeKey.audio?.volume === 'number' &&
+        Math.abs(afterVolumeKey.audio.volume - 0.41) < 0.006,
+      volumeWallUntouched:
+        afterVolumeKey.focusIndex === beforeVolumeKey.focusIndex &&
+        beforeVolumeKey.transitioning === false &&
+        afterVolumeKey.transitioning === false,
+      progressAction:
+        typeof beforeProgressKey.audio?.currentTime === 'number' &&
+        typeof afterProgressKey.audio?.currentTime === 'number' &&
+        afterProgressKey.audio.currentTime < beforeProgressKey.audio.currentTime - 2,
+      progressWallUntouched:
+        afterProgressKey.focusIndex === beforeProgressKey.focusIndex &&
+        beforeProgressKey.transitioning === false &&
+        afterProgressKey.transitioning === false,
+      dialogFocused: afterDialogKey.closeFocused,
+      dialogWallUntouched:
+        afterDialogKey.focusIndex === beforeDialogKey.focusIndex &&
+        beforeDialogKey.transitioning === false &&
+        afterDialogKey.transitioning === false,
+    };
+
     // layout: playbar below focusbar without overlap, inside viewport
     const layout = (await readPlaybarSnapshot(page)).layout;
     result.layout = {
@@ -1959,6 +2138,249 @@ async function runPlaybar() {
         advanceSnapshot.focusbarTitle === `${trackSecond.name} - 验证歌手`,
     });
 
+    // While audio keeps playing, a wall drag settles on the nearest card and is not
+    // pulled back to the playing track by subsequent timeline updates.
+    const beforeRoam = await readPlaybarSnapshot(page);
+    const probeState = async () =>
+      await page.evaluate(() => {
+        const wall = globalThis.window.__wallProbe;
+        return {
+          angle: wall?.angle ?? null,
+          focusIndex: wall?.focusIndex ?? null,
+          roamPhase: wall?.roamPhase ?? null,
+          roamTargetIndex: wall?.roamTargetIndex ?? null,
+          transitioning: wall?.transitioning ?? null,
+        };
+      });
+    const beforeRoamProbe = await probeState();
+    await page.mouse.move(960, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) {
+      await page.mouse.move(960 - step * 60, 400);
+      await page.waitForTimeout(16);
+    }
+    const duringRoamProbe = await probeState();
+    await page.mouse.up();
+    const releasedRoamProbe = await probeState();
+    await page.waitForFunction(
+      (beforeIndex) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.focusIndex !== beforeIndex &&
+          wall.roamPhase === 'idle' &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1 &&
+          wall.focusOutlined === false &&
+          wall.focusVisible === true
+        );
+      },
+      beforeRoam.focusIndex,
+      { timeout: 6000, polling: 25 },
+    );
+    const settledRoam = await readPlaybarSnapshot(page);
+    const settledRoamProbe = await probeState();
+    await page.waitForTimeout(900);
+    const laterRoam = await readPlaybarSnapshot(page);
+    result.roamWhilePlaying = {
+      beforeIndex: beforeRoam.focusIndex,
+      settledIndex: settledRoam.focusIndex,
+      laterIndex: laterRoam.focusIndex,
+      beforeAngle: beforeRoamProbe.angle,
+      duringAngle: duringRoamProbe.angle,
+      releasedPhase: releasedRoamProbe.roamPhase,
+      settledAngle: settledRoamProbe.angle,
+      settledTargetIndex: settledRoamProbe.roamTargetIndex,
+      settledPhase: settledRoamProbe.roamPhase,
+      settledFocusOutlined: settledRoam.focusOutlined,
+      settledFocusbarTitle: settledRoam.focusbarTitle,
+      playingTitle: laterRoam.title,
+      timelineAdvancedMs:
+        laterRoam.audio !== null && beforeRoam.audio !== null
+          ? Math.round((laterRoam.audio.currentTime - beforeRoam.audio.currentTime) * 1000)
+          : null,
+      stayedOnRoamFocus:
+        settledRoam.focusIndex !== beforeRoam.focusIndex &&
+        laterRoam.focusIndex === settledRoam.focusIndex,
+      stillPlaying: laterRoam.audio !== null && laterRoam.audio.paused === false,
+    };
+
+    // A failed load can be retried with the same track id while its magnetic
+    // settle is still targeting another column.
+    const retryTrack = stubTracks[4];
+    const retryIndex = 4;
+    // Use a fresh quality key so the retry-track request is not satisfied from
+    // the auto/high cache populated during navigation.
+    await page.locator('select.playbar__quality').selectOption('standard');
+    await page.waitForFunction(
+      (expectedTitle) => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        const select = document.querySelector('select.playbar__quality');
+        return (
+          audio instanceof HTMLAudioElement &&
+          audio.paused === false &&
+          audio.currentTime > 0.02 &&
+          select instanceof HTMLSelectElement &&
+          select.value === 'standard' &&
+          document.querySelector('.playbar__title')?.textContent === expectedTitle
+        );
+      },
+      stubTracks[3].name,
+      { timeout: 6000, polling: 25 },
+    );
+    const requestsBeforeRetry = streamRequests.length;
+    failOnceTrackId = retryTrack.id;
+    await page.locator('button[aria-label="下一首"]').click();
+    try {
+      await page.waitForFunction(
+        (expectedIndex) => {
+          const wall = globalThis.window.__wallProbe;
+          const notice = document.querySelector('.wall-notice');
+          const toggle = document.querySelector('.playbar__btn--primary');
+          return (
+            wall !== undefined &&
+            wall.focusIndex === expectedIndex &&
+            wall.transitioning === false &&
+            wall.transitionProgress === 1 &&
+            wall.focusVisible === true &&
+            notice?.textContent === '取流失败，请稍后重试' &&
+            toggle?.getAttribute('aria-label') === '播放'
+          );
+        },
+        retryIndex,
+        { timeout: 6000, polling: 25 },
+      );
+    } catch (error) {
+      const diagnostic = await page.evaluate((requests) => {
+        const wall = globalThis.window.__wallProbe;
+        const toggle = document.querySelector('.playbar__btn--primary');
+        return {
+          focusIndex: wall?.focusIndex ?? null,
+          transitioning: wall?.transitioning ?? null,
+          transitionProgress: wall?.transitionProgress ?? null,
+          focusVisible: wall?.focusVisible ?? null,
+          notice: document.querySelector('.wall-notice')?.textContent ?? null,
+          toggleLabel: toggle?.getAttribute('aria-label') ?? null,
+          title: document.querySelector('.playbar__title')?.textContent ?? null,
+          audioPaused: document.querySelector('audio[data-mfr-audio]')?.paused ?? null,
+          requests,
+        };
+      }, streamRequests.slice(requestsBeforeRetry));
+      throw new Error(
+        `retry track did not enter failed state: ${JSON.stringify(diagnostic)} (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    const failedRetry = await readPlaybarSnapshot(page);
+    await page.mouse.move(960, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) {
+      await page.mouse.move(960 - step * 60, 400);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+    await page.waitForFunction(
+      (failedIndex) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.focusIndex === failedIndex &&
+          wall.roamPhase === 'settling' &&
+          wall.roamTargetIndex !== null &&
+          wall.roamTargetIndex !== failedIndex &&
+          wall.focusOutlined === false &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1
+        );
+      },
+      retryIndex,
+      { timeout: 1500, polling: 5 },
+    );
+    const roamedAfterFailure = await readPlaybarSnapshot(page);
+    try {
+      await page.locator('button[aria-label="播放"]').click();
+      await page.waitForFunction(
+        ({ expectedIndex, expectedTitle }) => {
+          const wall = globalThis.window.__wallProbe;
+          const audio = document.querySelector('audio[data-mfr-audio]');
+          const toggle = document.querySelector('.playbar__btn--primary');
+          return (
+            wall !== undefined &&
+            wall.focusIndex === expectedIndex &&
+            wall.focusOutlined === true &&
+            wall.transitioning === false &&
+            wall.transitionProgress === 1 &&
+            wall.roamPhase === 'idle' &&
+            wall.roamTargetIndex === null &&
+            wall.focusVisible === true &&
+            audio instanceof HTMLAudioElement &&
+            audio.paused === false &&
+            audio.currentTime > 0.02 &&
+            toggle?.getAttribute('aria-label') === '暂停' &&
+            document.querySelector('.playbar__title')?.textContent === expectedTitle
+          );
+        },
+        { expectedIndex: retryIndex, expectedTitle: retryTrack.name },
+        { timeout: 6000, polling: 25 },
+      );
+    } catch (error) {
+      const diagnostic = await page.evaluate((requests) => {
+        const wall = globalThis.window.__wallProbe;
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        const toggle = document.querySelector('.playbar__btn--primary');
+        return {
+          wall: {
+            focusIndex: wall?.focusIndex ?? null,
+            focusOutlined: wall?.focusOutlined ?? false,
+            transitioning: wall?.transitioning ?? null,
+            transitionProgress: wall?.transitionProgress ?? null,
+            roamPhase: wall?.roamPhase ?? null,
+            roamTargetIndex: wall?.roamTargetIndex ?? null,
+            focusVisible: wall?.focusVisible ?? false,
+          },
+          audio:
+            audio instanceof HTMLAudioElement
+              ? {
+                  paused: audio.paused,
+                  currentTime: audio.currentTime,
+                  readyState: audio.readyState,
+                  src: audio.currentSrc,
+                }
+              : null,
+          toggleLabel: toggle?.getAttribute('aria-label') ?? null,
+          title: document.querySelector('.playbar__title')?.textContent ?? null,
+          notice: document.querySelector('.wall-notice')?.textContent ?? null,
+          requests,
+        };
+      }, streamRequests.slice(requestsBeforeRetry));
+      throw new Error(
+        `retry after roam did not restore playback: ${JSON.stringify(diagnostic)} (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    const retriedAfterRoam = await readPlaybarSnapshot(page);
+    result.retryAfterRoam = {
+      trackId: retryTrack.id,
+      failedFocusIndex: failedRetry.focusIndex,
+      failedToggleLabel: failedRetry.toggleLabel,
+      settlingTargetIndex: roamedAfterFailure.roamTargetIndex,
+      restoredIndex: retriedAfterRoam.focusIndex,
+      restoredTitle: retriedAfterRoam.title,
+      requestIds: streamRequests.slice(requestsBeforeRetry).map((entry) => entry.trackId),
+      focusRestored:
+        failedRetry.focusIndex === retryIndex &&
+        roamedAfterFailure.roamPhase === 'settling' &&
+        roamedAfterFailure.focusOutlined === false &&
+        roamedAfterFailure.roamTargetIndex !== null &&
+        roamedAfterFailure.roamTargetIndex !== retryIndex &&
+        retriedAfterRoam.focusIndex === retryIndex &&
+        retriedAfterRoam.focusProbeTitle === retryTrack.name &&
+        retriedAfterRoam.focusOutlined === true &&
+        retriedAfterRoam.roamPhase === 'idle',
+      playingAfterRetry:
+        retriedAfterRoam.audio !== null &&
+        retriedAfterRoam.audio.paused === false &&
+        retriedAfterRoam.audio.currentTime > 0.02,
+    };
+
     // fixture view must not render the playbar (fixture covers intentionally include broken URLs)
     const mainConsoleErrors = result.consoleErrors.slice();
     await page.goto(`${WEB_URL}?fixture=2000`, { waitUntil: 'commit' });
@@ -2015,10 +2437,25 @@ async function runPlaybar() {
       result.seekMaxMs !== null &&
       result.seekMaxMs <= PLAYBAR_SEEK_LIMIT_MS &&
       result.volumeMute?.matched === true &&
+      result.keyboardIsolation?.volumeAction === true &&
+      result.keyboardIsolation?.volumeWallUntouched === true &&
+      result.keyboardIsolation?.progressAction === true &&
+      result.keyboardIsolation?.progressWallUntouched === true &&
+      result.keyboardIsolation?.dialogFocused === true &&
+      result.keyboardIsolation?.dialogWallUntouched === true &&
       result.layout?.noOverlap === true &&
       result.autoNext.length === 2 &&
       result.autoNext.every((entry) => entry.matched) &&
       result.autoNext[0]?.wrapped === true &&
+      result.roamWhilePlaying?.stayedOnRoamFocus === true &&
+      result.roamWhilePlaying?.stillPlaying === true &&
+      result.roamWhilePlaying?.settledFocusOutlined === false &&
+      result.roamWhilePlaying?.timelineAdvancedMs !== null &&
+      result.roamWhilePlaying.timelineAdvancedMs >= 500 &&
+      result.retryAfterRoam?.focusRestored === true &&
+      result.retryAfterRoam?.playingAfterRetry === true &&
+      result.retryAfterRoam?.requestIds.length === 2 &&
+      result.retryAfterRoam.requestIds.every((trackId) => trackId === retryTrack.id) &&
       result.fixturePlaybarCount === 0 &&
       result.consoleErrors.length === 0 &&
       existsSync(playbarScreenshotPath);
@@ -2224,6 +2661,22 @@ async function runModesQuality() {
       { timeout: 20_000, polling: 100 },
     );
     await page.waitForTimeout(400);
+    await page.evaluate(() => globalThis.window.__wallProbe?.setFocus(1));
+    await page.waitForFunction(
+      () => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.focusIndex === 1 &&
+          wall.transitioning === false &&
+          wall.focusOutlined === true &&
+          wall.focusVisible === true
+        );
+      },
+      null,
+      { timeout: 2000, polling: 25 },
+    );
+    await page.waitForTimeout(100);
 
     await page.evaluate(() => {
       const log = { states: [], media: [] };

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import type { CoverTier } from './load-queue.ts';
 
+export const BASE_ATLAS_TILE = 128;
+export const DETAIL_ATLAS_TILE = 256;
+export const DETAIL_ATLAS_COLUMNS = 13;
+export const DETAIL_ATLAS_ROWS = 5;
+
 export interface CoverAtlas {
   texture: THREE.CanvasTexture;
   uvOffset: Float32Array;
@@ -29,6 +34,9 @@ export function createCoverAtlas(
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
 
   const uvOffset = new Float32Array(poseCount * 2);

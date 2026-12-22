@@ -104,7 +104,7 @@ export function createFocusOutline(cardWidth: number, cardHeight: number): Focus
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.visible = false;
-  mesh.renderOrder = 3;
+  mesh.renderOrder = 4;
   mesh.matrixAutoUpdate = false;
 
   return {

@@ -1,6 +1,10 @@
 import { Hono } from 'hono';
 
 const TIMEOUT_MS = 8_000;
+const QQ_COVER_SIZE = {
+  s: 300,
+  l: 800,
+} as const;
 
 interface CoverError {
   error: { kind: string; message: string };
@@ -24,6 +28,12 @@ function isBlockedHostname(hostname: string): boolean {
   if (a === 192 && b === 168) return true;
   if (a === 169 && b === 254) return true;
   return false;
+}
+
+export function coverUpstreamUrl(url: string, size: 's' | 'l' | undefined): string {
+  if (size === undefined) return url;
+  const edge = QQ_COVER_SIZE[size];
+  return url.replace(/(T002R)\d+x\d+(M)/, `$1${edge}x${edge}$2`);
 }
 
 export function createCoverRoute(): Hono {
@@ -51,11 +61,12 @@ export function createCoverRoute(): Hono {
     if (isBlockedHostname(parsed.hostname)) {
       return c.json(invalid('loopback and private hosts are not allowed'), 400);
     }
+    const upstreamUrl = coverUpstreamUrl(parsed.toString(), size);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const upstream = await fetch(parsed.toString(), { signal: controller.signal });
+      const upstream = await fetch(upstreamUrl, { signal: controller.signal });
       if (!upstream.ok) {
         return c.json(
           { error: { kind: 'upstreamFailed', message: `upstream responded ${upstream.status}` } },

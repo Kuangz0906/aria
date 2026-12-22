@@ -88,7 +88,7 @@ class TrackPayloadTest(unittest.TestCase):
                 "name": "录制曲目一",
                 "artists": ["录制歌手"],
                 "album": "录制专辑",
-                "coverUrl": "https://fake.invalid/cover/rec0001.png?size=300",
+                "coverUrl": "https://fake.invalid/cover/rec0001.png?size=800",
                 "durationMs": 214_000,
                 "playable": True,
                 "order": 2,

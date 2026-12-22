@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createCoverRoute } from './cover.ts';
+import { coverUpstreamUrl, createCoverRoute } from './cover.ts';
 
 const app = createCoverRoute();
 
@@ -48,9 +48,10 @@ describe('GET /api/cover', () => {
   });
 
   it('passes through a valid cover with no-store', async () => {
-    const stub = vi.fn(async () =>
-      new Response('image-bytes', { status: 200, headers: { 'Content-Type': 'image/jpeg' } }),
-    );
+    const stub = vi.fn(async (url: string) => {
+      void url;
+      return new Response('image-bytes', { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    });
     vi.stubGlobal('fetch', stub);
 
     const res = await app.request(coverRequest('https://example.com/a.jpg', 'l'));
@@ -60,6 +61,31 @@ describe('GET /api/cover', () => {
     expect(res.headers.get('content-type')).toBe('image/jpeg');
     expect(await res.text()).toBe('image-bytes');
     expect(stub).toHaveBeenCalledOnce();
+  });
+
+  it('upgrades existing QQ covers to 800px and keeps the small tier at 300px', async () => {
+    const stub = vi.fn(async (url: string) => {
+      void url;
+      return new Response('image-bytes', { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    });
+    vi.stubGlobal('fetch', stub);
+    const stored = 'https://y.gtimg.cn/music/photo_new/T002R300x300M000003qp8IX21MXH0.jpg';
+
+    await app.request(coverRequest(stored, 'l'));
+    await app.request(coverRequest(stored, 's'));
+
+    expect(stub.mock.calls.map(([url]) => url)).toEqual([
+      'https://y.gtimg.cn/music/photo_new/T002R800x800M000003qp8IX21MXH0.jpg',
+      'https://y.gtimg.cn/music/photo_new/T002R300x300M000003qp8IX21MXH0.jpg',
+    ]);
+  });
+
+  it('leaves non-QQ cover URLs unchanged when selecting a tier', () => {
+    expect(coverUpstreamUrl('https://example.com/a.jpg', 'l')).toBe('https://example.com/a.jpg');
+    expect(coverUpstreamUrl('https://example.com/a.jpg', 's')).toBe('https://example.com/a.jpg');
+    expect(coverUpstreamUrl('https://example.com/a.jpg', undefined)).toBe(
+      'https://example.com/a.jpg',
+    );
   });
 
   it('returns 502 when the upstream fails', async () => {

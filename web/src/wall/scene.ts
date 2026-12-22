@@ -23,7 +23,13 @@ import {
   wheelColumnVelocity,
 } from './roam.ts';
 import type { RoamSample } from './roam.ts';
-import { coverSourceUrl, createCoverAtlas } from './texture.ts';
+import {
+  DETAIL_ATLAS_COLUMNS,
+  DETAIL_ATLAS_ROWS,
+  DETAIL_ATLAS_TILE,
+  coverSourceUrl,
+  createCoverAtlas,
+} from './texture.ts';
 import type { CoverAtlas } from './texture.ts';
 import {
   FOCUS_TRANSITION_MS,
@@ -60,8 +66,12 @@ export interface WallProbe {
   angle: number;
   coverLoaded: number;
   coverFailed: number;
+  detailCoverLoaded: number;
+  detailCoverFailed: number;
   placeholderCount: number;
   coverQueue: number;
+  detailCoverQueue: number;
+  heroCoverIndex: number | null;
   focusIndex: number;
   setFocus: (index: number) => void;
   focusTitle: string;
@@ -188,19 +198,34 @@ export function mountWall(
   const labels = createWallLabels(container);
 
   const MAX_CONCURRENT = 2;
+  const MAX_DETAIL_CONCURRENT = 2;
   const MAX_LOAD_HALF_COLUMNS = 20;
+  const DETAIL_LOAD_HALF_COLUMNS = 6;
+  const DETAIL_QUIET_MS = 100;
   const PUMP_ANGLE_STEP = (6 * Math.PI) / 180;
   const ATLAS_FLUSH_MS = 300;
 
   let layout!: WallLayout;
   let atlas!: CoverAtlas;
+  let detailAtlas!: CoverAtlas;
   let cards!: WallCards;
   let hasWall = false;
   let loaded = new Set<number>();
   let failed = new Set<number>();
   let inFlight = new Set<number>();
+  let detailLoaded = new Set<number>();
+  let detailFailed = new Set<number>();
+  let detailInFlight = new Set<number>();
+  let heroLoadedIndex: number | null = null;
+  let heroRequest: { index: number; image: HTMLImageElement; token: number } | null = null;
+  let heroToken = 0;
+  let heroFocusSince = 0;
+  let lastAngleChangeAt = performance.now();
+  let lastActivityRotation = Number.NaN;
+  let detailPumpScheduled = true;
   const pendingImages = new Set<HTMLImageElement>();
   let pending = 0;
+  let detailPending = 0;
   let generation = 0;
   let lastPumpAngle = Number.NaN;
   let disposed = false;
@@ -263,7 +288,7 @@ export function mountWall(
     return count;
   }
 
-  function pump(): void {
+  function pumpBase(): void {
     if (disposed) return;
     const available = MAX_CONCURRENT - pending;
     if (available <= 0) return;
@@ -275,10 +300,12 @@ export function mountWall(
       failed,
       limit: available,
       maxDistance: layout.angularStep * MAX_LOAD_HALF_COLUMNS,
+      tierOverride: 'small',
     });
     for (const request of requests) {
       const requestGeneration = generation;
       const image = new Image();
+      image.decoding = 'async';
       inFlight.add(request.index);
       pending += 1;
       probe.coverQueue = pending;
@@ -293,15 +320,20 @@ export function mountWall(
       };
       image.onload = (): void => {
         if (requestGeneration !== generation) return;
-        finish();
-        if (disposed) return;
-        const evicted = atlas.assign(request.index, image);
-        if (evicted !== undefined) loaded.delete(evicted);
-        loaded.add(request.index);
-        probe.coverLoaded = loaded.size;
-        probe.placeholderCount = countPlaceholders();
-        cards.cover.commit();
-        pump();
+        void image
+          .decode()
+          .catch(() => undefined)
+          .then(() => {
+            if (requestGeneration !== generation || disposed) return;
+            finish();
+            const evicted = atlas.assign(request.index, image);
+            if (evicted !== undefined) loaded.delete(evicted);
+            loaded.add(request.index);
+            probe.coverLoaded = loaded.size;
+            probe.placeholderCount = countPlaceholders();
+            cards.cover.commit();
+            pumpBase();
+          });
       };
       image.onerror = (): void => {
         if (requestGeneration !== generation) return;
@@ -310,18 +342,190 @@ export function mountWall(
         failed.add(request.index);
         probe.coverFailed = failed.size;
         probe.placeholderCount = countPlaceholders();
-        pump();
+        pumpBase();
       };
       pendingImages.add(image);
-      image.src = coverSourceUrl(request.coverUrl, request.tier);
+      image.src = coverSourceUrl(request.coverUrl, 'small');
     }
+  }
+
+  function pumpDetail(): void {
+    if (disposed) return;
+    const available = MAX_DETAIL_CONCURRENT - detailPending;
+    if (available <= 0) return;
+    const covered =
+      detailInFlight.size === 0
+        ? detailLoaded
+        : new Set([...detailLoaded, ...detailInFlight]);
+    const requests = planCoverLoads({
+      poses: layout.poses,
+      viewAngle: viewAngleFromRotation(cards.group.rotation.y),
+      loaded: covered,
+      failed: detailFailed,
+      limit: available,
+      maxDistance: layout.angularStep * DETAIL_LOAD_HALF_COLUMNS,
+      tierOverride: 'large',
+    });
+    for (const request of requests) {
+      const requestGeneration = generation;
+      const image = new Image();
+      image.decoding = 'async';
+      detailInFlight.add(request.index);
+      detailPending += 1;
+      probe.detailCoverQueue = detailPending;
+      const finish = (): void => {
+        if (requestGeneration !== generation) return;
+        detailInFlight.delete(request.index);
+        detailPending -= 1;
+        probe.detailCoverQueue = detailPending;
+        pendingImages.delete(image);
+        image.onload = null;
+        image.onerror = null;
+      };
+      image.onload = (): void => {
+        if (requestGeneration !== generation) return;
+        void image
+          .decode()
+          .catch(() => undefined)
+          .then(() => {
+            if (requestGeneration !== generation || disposed) return;
+            finish();
+            const evicted = detailAtlas.assign(request.index, image);
+            if (evicted !== undefined) detailLoaded.delete(evicted);
+            detailLoaded.add(request.index);
+            probe.detailCoverLoaded = detailLoaded.size;
+            cards.detail.commit();
+            if (request.index === focusIndex) {
+              cancelHeroRequest();
+              heroLoadedIndex = request.index;
+              probe.heroCoverIndex = request.index;
+              cards.hero.setImage(
+                request.index,
+                image,
+                layout.poses[request.index]?.track?.playable === false ? 1 : 0,
+              );
+              applyFocusGeometry(focusWeights, focusBrightnessAngle);
+            }
+            requestDetailPump();
+          });
+      };
+      image.onerror = (): void => {
+        if (requestGeneration !== generation) return;
+        finish();
+        if (disposed) return;
+        detailFailed.add(request.index);
+        probe.detailCoverFailed = detailFailed.size;
+        requestDetailPump();
+      };
+      pendingImages.add(image);
+      image.src = coverSourceUrl(request.coverUrl, 'large');
+    }
+  }
+
+  function pumpDetailIfQuiet(now: number): void {
+    if (disposed || !detailPumpScheduled) return;
+    if (roamActive || now - lastAngleChangeAt < DETAIL_QUIET_MS) return;
+    detailPumpScheduled = false;
+    pumpDetail();
+  }
+
+  function requestDetailPump(): void {
+    detailPumpScheduled = true;
+    pumpDetailIfQuiet(performance.now());
+  }
+
+  function pump(): void {
+    pumpBase();
+    requestDetailPump();
+  }
+
+  function cancelHeroRequest(): void {
+    heroToken += 1;
+    const current = heroRequest;
+    if (current === null) return;
+    current.image.onload = null;
+    current.image.onerror = null;
+    current.image.src = '';
+    pendingImages.delete(current.image);
+    heroRequest = null;
+  }
+
+  function requestHeroForFocus(): void {
+    if (disposed) return;
+    const index = focusIndex;
+    const pose = layout.poses[index];
+    if (
+      trackCount === 0 ||
+      pose === undefined ||
+      pose.fill ||
+      pose.track === null ||
+      pose.track.coverUrl === '' ||
+      detailFailed.has(index)
+    ) {
+      cancelHeroRequest();
+      return;
+    }
+    if (heroLoadedIndex === index || heroRequest?.index === index) return;
+    cancelHeroRequest();
+    if (!detailLoaded.has(index)) return;
+
+    const coverUrl = pose.track.coverUrl;
+    const heroGrey = pose.track.playable ? 0 : 1;
+    const requestGeneration = generation;
+    const requestToken = ++heroToken;
+    const image = new Image();
+    image.decoding = 'async';
+    heroRequest = { index, image, token: requestToken };
+    const finish = (): void => {
+      if (heroRequest?.image !== image) return;
+      heroRequest = null;
+      pendingImages.delete(image);
+      image.onload = null;
+      image.onerror = null;
+    };
+    image.onload = (): void => {
+      if (requestGeneration !== generation || requestToken !== heroToken) return;
+      void image
+        .decode()
+        .catch(() => undefined)
+        .then(() => {
+          if (
+            disposed ||
+            requestGeneration !== generation ||
+            requestToken !== heroToken ||
+            focusIndex !== index
+          ) {
+            return;
+          }
+          finish();
+          heroLoadedIndex = index;
+          probe.heroCoverIndex = index;
+          cards.hero.setImage(index, image, heroGrey);
+          applyFocusGeometry(focusWeights, focusBrightnessAngle);
+        });
+    };
+    image.onerror = (): void => {
+      if (requestGeneration !== generation || requestToken !== heroToken) return;
+      finish();
+    };
+    pendingImages.add(image);
+    image.src = coverSourceUrl(coverUrl, 'large');
+  }
+
+  function maybeRequestHeroForFocus(now: number): void {
+    if (now - heroFocusSince < 100 || heroRequest !== null || heroLoadedIndex === focusIndex) {
+      return;
+    }
+    if ((focusWeights.get(focusIndex) ?? 0) < 0.02) return;
+    requestHeroForFocus();
   }
 
   function pumpIfAngleChanged(): void {
     const angle = cards.group.rotation.y;
+    const threshold = Math.min(PUMP_ANGLE_STEP, layout.angularStep * 2);
     if (
       Number.isNaN(lastPumpAngle) ||
-      Math.abs(wrapAngle(angle - lastPumpAngle)) >= PUMP_ANGLE_STEP
+      Math.abs(wrapAngle(angle - lastPumpAngle)) >= threshold
     ) {
       lastPumpAngle = angle;
       pump();
@@ -329,6 +533,14 @@ export function mountWall(
   }
 
   function applyRotationToUi(radians: number): void {
+    if (
+      !Number.isFinite(lastActivityRotation) ||
+      Math.abs(wrapAngle(radians - lastActivityRotation)) > 0.0001
+    ) {
+      lastActivityRotation = radians;
+      lastAngleChangeAt = performance.now();
+      detailPumpScheduled = true;
+    }
     const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
     probe.angle = degrees;
     pumpIfAngleChanged();
@@ -440,6 +652,7 @@ export function mountWall(
   }
 
   function beginRoam(): void {
+    cancelHeroRequest();
     roamActive = true;
     stopRoamMotion();
     probe.roamPhase = 'drag';
@@ -467,12 +680,14 @@ export function mountWall(
   }
 
   function parkRoamFocus(index: number): void {
+    cancelHeroRequest();
     stopRoamMotion();
     roamActive = false;
     const hasTracks = trackCount > 0;
     const next = hasTracks ? Math.max(0, Math.min(maxFocusIndex, index)) : 0;
     const pose = layout.poses[next];
     focusIndex = next;
+    heroFocusSince = performance.now();
     focusTransition = null;
     probe.transitioning = false;
     probe.transitionProgress = 1;
@@ -577,6 +792,8 @@ export function mountWall(
     const previous = focusIndex;
     const pose = layout.poses[next];
     const valid = hasTracks && pose !== undefined && !pose.fill && pose.track !== null;
+    if (next !== previous) cancelHeroRequest();
+    heroFocusSince = performance.now();
     if (animate && next === previous && focusTransition !== null) return;
     const settledAtSame =
       valid &&
@@ -701,6 +918,7 @@ export function mountWall(
     probe.transitionMs = 0;
 
     generation += 1;
+    cancelHeroRequest();
     for (const image of pendingImages) {
       image.onload = null;
       image.onerror = null;
@@ -708,24 +926,42 @@ export function mountWall(
     }
     pendingImages.clear();
     inFlight = new Set<number>();
+    detailInFlight = new Set<number>();
     pending = 0;
+    detailPending = 0;
+    heroLoadedIndex = null;
+    heroFocusSince = performance.now();
+    lastAngleChangeAt = performance.now();
+    lastActivityRotation = preservedRotation;
+    detailPumpScheduled = true;
     probe.coverQueue = 0;
+    probe.detailCoverQueue = 0;
+    probe.heroCoverIndex = null;
 
     if (hasWall) {
       scene.remove(cards.group);
       cards.dispose();
       atlas.dispose();
+      detailAtlas.dispose();
     }
 
     trackCount = nextTracks.length;
     layout = computeWallLayout(nextTracks, { minimumColumns: minimumWallColumns(nextTracks.length) });
     atlas = createCoverAtlas(layout.poses.length);
-    cards = createCards(layout, atlas);
+    detailAtlas = createCoverAtlas(
+      layout.poses.length,
+      DETAIL_ATLAS_COLUMNS,
+      DETAIL_ATLAS_ROWS,
+      DETAIL_ATLAS_TILE,
+    );
+    cards = createCards(layout, atlas, detailAtlas);
     scene.add(cards.group);
     hasWall = true;
 
     loaded = new Set<number>();
     failed = new Set<number>();
+    detailLoaded = new Set<number>();
+    detailFailed = new Set<number>();
     lastPumpAngle = Number.NaN;
 
     camera.position.set(0, 0, -layout.radius + 3.2);
@@ -742,6 +978,8 @@ export function mountWall(
     probe.cardCount = layout.poses.length;
     probe.coverLoaded = 0;
     probe.coverFailed = 0;
+    probe.detailCoverLoaded = 0;
+    probe.detailCoverFailed = 0;
     probe.placeholderCount = layout.poses.length;
 
     maxFocusIndex = Math.max(0, trackCount - 1);
@@ -764,8 +1002,12 @@ export function mountWall(
     angle: 0,
     coverLoaded: 0,
     coverFailed: 0,
+    detailCoverLoaded: 0,
+    detailCoverFailed: 0,
     placeholderCount: 0,
     coverQueue: 0,
+    detailCoverQueue: 0,
+    heroCoverIndex: null,
     focusIndex: 0,
     setFocus(index: number): void {
       setFocusAt(index);
@@ -800,6 +1042,7 @@ export function mountWall(
       cancelGesture();
       stopRoamMotion();
       generation += 1;
+      cancelHeroRequest();
       for (const image of pendingImages) {
         image.onload = null;
         image.onerror = null;
@@ -807,8 +1050,11 @@ export function mountWall(
       }
       pendingImages.clear();
       inFlight = new Set<number>();
+      detailInFlight = new Set<number>();
       pending = 0;
+      detailPending = 0;
       probe.coverQueue = 0;
+      probe.detailCoverQueue = 0;
       labels.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('wheel', onWheel);
@@ -822,6 +1068,7 @@ export function mountWall(
       if (hasWall) {
         scene.remove(cards.group);
         atlas.dispose();
+        detailAtlas.dispose();
         cards.dispose();
       }
       renderer.dispose();
@@ -1094,19 +1341,32 @@ export function mountWall(
     lastFrameAt = now;
     if (roamSpring !== null) advanceRoamSpring(now);
     advanceFocusTransition(now);
+    pumpDetailIfQuiet(now);
+    maybeRequestHeroForFocus(now);
     if (labelsDirty) updateLabels();
-    let opacityChanged = false;
+    let coverOpacityChanged = false;
     for (const index of loaded) {
       if (atlas.uvScale[index * 2] === 0) continue;
       const value = atlas.opacity[index];
       if (value < 1) {
         atlas.opacity[index] = Math.min(1, value + deltaMs / 300);
-        opacityChanged = true;
+        coverOpacityChanged = true;
       }
     }
-    if (opacityChanged) cards.cover.commit();
+    if (coverOpacityChanged) cards.cover.commit();
+    let detailOpacityChanged = false;
+    for (const index of detailLoaded) {
+      if (detailAtlas.uvScale[index * 2] === 0) continue;
+      const value = detailAtlas.opacity[index];
+      if (value < 1) {
+        detailAtlas.opacity[index] = Math.min(1, value + deltaMs / 300);
+        detailOpacityChanged = true;
+      }
+    }
+    if (detailOpacityChanged) cards.detail.commit();
     if (now - lastAtlasFlushAt >= ATLAS_FLUSH_MS) {
       atlas.flush();
+      detailAtlas.flush();
       lastAtlasFlushAt = now;
     }
     renderer.render(scene, camera);

@@ -18,6 +18,7 @@ export interface QueueInput {
   limit: number;
   nearTierThreshold?: number;
   maxDistance?: number;
+  tierOverride?: CoverTier;
 }
 
 const DEFAULT_NEAR_TIER_THRESHOLD = 0.5;
@@ -56,7 +57,7 @@ export function planCoverLoads(input: QueueInput): CoverRequest[] {
       coverUrl,
       angle: pose.angle,
       distance,
-      tier: distance < threshold ? 'large' : 'small',
+      tier: input.tierOverride ?? (distance < threshold ? 'large' : 'small'),
     });
   }
 
