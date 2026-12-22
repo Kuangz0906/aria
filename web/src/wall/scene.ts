@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { COVER_DEPTH, createCards } from './cards.ts';
 import type { WallCards } from './cards.ts';
+import {
+  DecodedCoverCache,
+  coverCacheKey,
+  planCoverCacheRestores,
+  viewAngleForCoverCache,
+} from './cover-cache.ts';
 import { minimumWallColumns } from './fill.ts';
 import { focusAngleOf } from './focus.ts';
 import { wallNavigationStep } from './keyboard.ts';
@@ -105,6 +111,8 @@ export interface WallProbe {
   lastReflowMs: number;
   reflowDurationMs: number;
   reflowFrames: number;
+  coversRestoredOnReflow: number;
+  focusCoverAvailable: boolean;
   trackIds: string[];
   setAngle: (degrees: number) => void;
   setTracks: (tracks: readonly WallTrack[], options?: SetTracksOptions) => void;
@@ -244,6 +252,7 @@ export function mountWall(
   const MAX_CONCURRENT = 2;
   const MAX_DETAIL_CONCURRENT = 2;
   const MAX_LOAD_HALF_COLUMNS = 20;
+  const MAX_BASE_CACHE_ENTRIES = 256;
   const DETAIL_LOAD_HALF_COLUMNS = 6;
   const DETAIL_QUIET_MS = 100;
   const DETAIL_FLUSH_MS = 32;
@@ -268,6 +277,7 @@ export function mountWall(
   let heroRequest: { index: number; image: HTMLImageElement; token: number } | null = null;
   let heroFailed = new Set<number>();
   const heroImageCache = new Map<number, HTMLImageElement>();
+  const decodedBaseCovers = new DecodedCoverCache<HTMLImageElement>(MAX_BASE_CACHE_ENTRIES);
   let heroToken = 0;
   let heroFocusSince = 0;
   let lastAngleChangeAt = performance.now();
@@ -368,20 +378,59 @@ export function mountWall(
     }
   }
 
+  function hydrateBaseCovers(viewAngle: number): number {
+    const indexes = planCoverCacheRestores({
+      poses: layout.poses,
+      viewAngle,
+      maxDistance: layout.angularStep * MAX_LOAD_HALF_COLUMNS,
+      has: (key) => decodedBaseCovers.peek(key) !== undefined,
+    });
+    let restored = 0;
+    for (const index of indexes) {
+      const track = layout.poses[index]?.track;
+      if (track === null || track === undefined) continue;
+      const image = decodedBaseCovers.get(coverCacheKey(track.id, track.coverUrl));
+      if (image === undefined) continue;
+      const evicted = atlas.assign(index, image);
+      if (evicted !== undefined) loaded.delete(evicted);
+      loaded.add(index);
+      atlas.opacity[index] = 1;
+      if (index === focusIndex) probe.focusCoverAvailable = true;
+      restored += 1;
+    }
+    if (restored > 0) {
+      cards.cover.commit();
+      atlas.flush();
+      lastAtlasFlushAt = performance.now();
+    }
+    return restored;
+  }
+
   function pumpBase(): void {
-    if (disposed || reflow !== null) return;
+    if (disposed) return;
     const available = MAX_CONCURRENT - pending;
     if (available <= 0) return;
     const covered = inFlight.size === 0 ? loaded : new Set([...loaded, ...inFlight]);
-    const requests = planCoverLoads({
-      poses: layout.poses,
-      viewAngle: viewAngleFromRotation(cards.group.rotation.y),
-      loaded: covered,
-      failed,
-      limit: available,
-      maxDistance: layout.angularStep * MAX_LOAD_HALF_COLUMNS,
-      tierOverride: 'small',
-    });
+    const focusPose = reflow === null ? undefined : layout.poses[focusIndex];
+    const requests =
+      reflow !== null
+        ? planCoverLoads({
+            poses: focusPose === undefined ? [] : [focusPose],
+            viewAngle: focusPose?.angle ?? 0,
+            loaded: covered,
+            failed,
+            limit: 1,
+            tierOverride: 'small',
+          })
+        : planCoverLoads({
+            poses: layout.poses,
+            viewAngle: viewAngleFromRotation(cards.group.rotation.y),
+            loaded: covered,
+            failed,
+            limit: available,
+            maxDistance: layout.angularStep * MAX_LOAD_HALF_COLUMNS,
+            tierOverride: 'small',
+          });
     for (const request of requests) {
       const requestGeneration = generation;
       const image = new Image();
@@ -406,9 +455,19 @@ export function mountWall(
           .then(() => {
             if (requestGeneration !== generation || disposed) return;
             finish();
+            const track = layout.poses[request.index]?.track;
+            if (track !== null && track !== undefined) {
+              decodedBaseCovers.set(coverCacheKey(track.id, request.coverUrl), image);
+            }
             const evicted = atlas.assign(request.index, image);
             if (evicted !== undefined) loaded.delete(evicted);
             loaded.add(request.index);
+            if (request.index === focusIndex) probe.focusCoverAvailable = true;
+            if (reflow !== null && request.index === focusIndex) {
+              atlas.opacity[request.index] = 1;
+              atlas.flush();
+              lastAtlasFlushAt = performance.now();
+            }
             probe.coverLoaded = loaded.size;
             probe.placeholderCount = countPlaceholders();
             cards.cover.commit();
@@ -1126,6 +1185,8 @@ export function mountWall(
     probe.lastReflowMs = 0;
     probe.reflowDurationMs = 0;
     probe.reflowFrames = 0;
+    probe.coversRestoredOnReflow = 0;
+    probe.focusCoverAvailable = false;
 
     generation += 1;
     cancelHeroRequest();
@@ -1222,6 +1283,9 @@ export function mountWall(
     const nextFocusWeights: FocusWeights = validFocus
       ? new Map([[focusIndex, 1]])
       : EMPTY_FOCUS_WEIGHTS;
+    probe.coversRestoredOnReflow = hydrateBaseCovers(viewAngleForCoverCache(nextRotation));
+    probe.coverLoaded = loaded.size;
+    probe.placeholderCount = countPlaceholders();
     const shouldAnimate = animate && !initial && !reducedMotion && trackCount > 0;
     if (shouldAnimate) {
       const starts = buildReflowStarts(
@@ -1319,6 +1383,8 @@ export function mountWall(
     lastReflowMs: 0,
     reflowDurationMs: 0,
     reflowFrames: 0,
+    coversRestoredOnReflow: 0,
+    focusCoverAvailable: false,
     trackIds: [],
     setAngle(degrees: number) {
       cancelReflow();
