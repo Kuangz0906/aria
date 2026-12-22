@@ -568,6 +568,8 @@ export function mountWall(
   }
 
   function setFocusAt(index: number, turn = true, animate = turn): void {
+    // A pending click must not reclaim focus after another source changes it.
+    if (gesture !== null && !gesture.dragging) cancelGesture();
     stopRoamMotion();
     roamActive = false;
     const hasTracks = trackCount > 0;

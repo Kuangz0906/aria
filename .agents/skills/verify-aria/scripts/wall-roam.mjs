@@ -209,6 +209,7 @@ async function run() {
     interrupt: null,
     keyboardOwnership: null,
     pendingClickCanceledByKey: null,
+    pendingClickCanceledByFocus: null,
     keyboardInterruptsSettle: null,
     overlayReleaseIgnored: null,
     capturedPointerReleaseIgnored: null,
@@ -716,6 +717,58 @@ async function run() {
         afterPendingKeyRelease.angle === settledHeldKey.angle,
     };
 
+    // Playback synchronization and other external focus updates own the wall.
+    // A pointer held below the drag threshold must not pick an old column when
+    // it is released after the wall has moved to the external target.
+    const beforePendingFocus = await readState(page);
+    const pendingFocusTarget = await findClickableLabel(page, beforePendingFocus.focusIndex, 1);
+    if (pendingFocusTarget === null) throw new Error('no visible card for external focus check');
+    let externalFocusIndex = -1;
+    for (let columnOffset = 1; columnOffset <= 400; columnOffset += 1) {
+      const candidate =
+        ((Math.floor((beforePendingFocus.focusIndex ?? 0) / 5) + columnOffset) % 400) * 5 + 2;
+      if (candidate !== beforePendingFocus.focusIndex && candidate !== pendingFocusTarget.index) {
+        externalFocusIndex = candidate;
+        break;
+      }
+    }
+    if (externalFocusIndex < 0) throw new Error('no external focus target available');
+    await page.mouse.move(pendingFocusTarget.x, pendingFocusTarget.y);
+    await page.mouse.down();
+    const heldBeforeFocus = await readState(page);
+    await page.evaluate(
+      (index) => globalThis.window.__wallProbe?.setFocus(index),
+      externalFocusIndex,
+    );
+    const focusDuringHeldPress = await readState(page);
+    await page.mouse.up();
+    await waitForFocusSettle(page, beforePendingFocus.events + 1);
+    const settledHeldFocus = await readState(page);
+    await page.waitForTimeout(100);
+    const afterPendingFocusRelease = await readState(page);
+    result.pendingClickCanceledByFocus = {
+      targetIndex: pendingFocusTarget.index,
+      externalIndex: externalFocusIndex,
+      heldBeforeFocus:
+        heldBeforeFocus.roamPhase === 'idle' &&
+        heldBeforeFocus.transitioning === false &&
+        heldBeforeFocus.focusIndex === beforePendingFocus.focusIndex,
+      focusStarted:
+        focusDuringHeldPress.focusIndex === externalFocusIndex &&
+        focusDuringHeldPress.transitioning === true,
+      focusEvents: settledHeldFocus.events - beforePendingFocus.events,
+      focusSettled:
+        settledHeldFocus.focusIndex === externalFocusIndex &&
+        settledHeldFocus.transitioning === false &&
+        settledHeldFocus.focusOutlined &&
+        settledHeldFocus.focusVisible,
+      releaseAddedNoEvent: afterPendingFocusRelease.events === settledHeldFocus.events,
+      releaseKeptFocus:
+        afterPendingFocusRelease.focusIndex === externalFocusIndex &&
+        afterPendingFocusRelease.angle === settledHeldFocus.angle &&
+        afterPendingFocusRelease.transitioning === false,
+    };
+
     const beforeArrowInterrupt = await readState(page);
     await page.mouse.move(960, 400);
     await page.mouse.down();
@@ -1150,6 +1203,12 @@ async function run() {
       result.pendingClickCanceledByKey.keySettled &&
       result.pendingClickCanceledByKey.releaseAddedNoEvent &&
       result.pendingClickCanceledByKey.releaseKeptFocus &&
+      result.pendingClickCanceledByFocus.heldBeforeFocus &&
+      result.pendingClickCanceledByFocus.focusStarted &&
+      result.pendingClickCanceledByFocus.focusEvents === 1 &&
+      result.pendingClickCanceledByFocus.focusSettled &&
+      result.pendingClickCanceledByFocus.releaseAddedNoEvent &&
+      result.pendingClickCanceledByFocus.releaseKeptFocus &&
       result.keyboardInterruptsSettle.started &&
       result.keyboardInterruptsSettle.keptCurrentColumn &&
       result.keyboardInterruptsSettle.events === 1 &&
