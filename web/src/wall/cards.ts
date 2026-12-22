@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { WallLayout, WallPose } from './layout.ts';
 import type { CoverAtlas } from './texture.ts';
 import {
+  alignFocusPose,
+  dominantFocusWeight,
   focusAdvanceAt,
   focusHeightOffsetAt,
   focusScaleAt,
@@ -93,7 +95,12 @@ export interface WallCards {
     opacity: Float32Array;
     commit: () => void;
   };
-  setFocusWeights: (weights: FocusWeights, focusAngle: number) => void;
+  setFocusWeights: (
+    weights: FocusWeights,
+    focusAngle: number,
+    rotationY: number,
+    alignment: number,
+  ) => void;
   outlineVisible: () => boolean;
   dispose: () => void;
 }
@@ -211,9 +218,23 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   for (const outline of outlines) group.add(outline.mesh);
 
   let weights = new Map<number, number>();
-  function setWeightAt(index: number, weight: number): void {
-    const pose = layout.poses[index];
-    if (pose === undefined) return;
+  function setWeightAt(
+    index: number,
+    weight: number,
+    rotationY: number,
+    dominantWeight: number,
+    alignment: number,
+  ): void {
+    const source = layout.poses[index];
+    if (source === undefined) return;
+    const pose = alignFocusPose(
+      source,
+      layout.radius,
+      rotationY,
+      weight,
+      dominantWeight,
+      alignment,
+    );
     const scale = focusScaleAt(weight);
     const advance = focusAdvanceAt(weight);
     const heightOffset = focusHeightOffsetAt(pose.y, weight);
@@ -228,11 +249,19 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     );
   }
 
-  function setFocusWeights(nextWeights: FocusWeights, focusAngle: number): void {
+  function setFocusWeights(
+    nextWeights: FocusWeights,
+    focusAngle: number,
+    rotationY: number,
+    alignment: number,
+  ): void {
+    const dominantWeight = dominantFocusWeight(nextWeights);
     const changed = new Set<number>([...weights.keys(), ...nextWeights.keys()]);
     for (const index of changed) {
       const next = nextWeights.get(index) ?? 0;
-      if ((weights.get(index) ?? 0) !== next) setWeightAt(index, next);
+      if (alignment > 0 || (weights.get(index) ?? 0) !== next) {
+        setWeightAt(index, next, rotationY, dominantWeight, alignment);
+      }
     }
     weights = new Map([...nextWeights].filter(([, value]) => value >= 0.0001));
     const active = [...weights].sort((a, b) => b[1] - a[1]).slice(0, outlines.length);
@@ -244,11 +273,19 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
         continue;
       }
       const [poseIndex, weight] = entry;
-      const pose = layout.poses[poseIndex];
-      if (pose === undefined) {
+      const source = layout.poses[poseIndex];
+      if (source === undefined) {
         outline.setVisible(false);
         continue;
       }
+      const pose = alignFocusPose(
+        source,
+        layout.radius,
+        rotationY,
+        weight,
+        dominantWeight,
+        alignment,
+      );
       outline.setFocusPose(
         pose,
         focusScaleAt(weight),
