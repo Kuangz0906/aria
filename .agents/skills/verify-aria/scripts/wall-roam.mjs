@@ -53,6 +53,9 @@ async function readState(page) {
       roamPhase: wall?.roamPhase ?? 'idle',
       roamTargetIndex: wall?.roamTargetIndex ?? null,
       roamVelocity: wall?.roamVelocity ?? 0,
+      roamReleaseVelocity: wall?.roamReleaseVelocity ?? 0,
+      dragInputSamples: wall?.dragInputSamples ?? 0,
+      dragBatchFrames: wall?.dragBatchFrames ?? 0,
       events: globalThis.window.__roamEvents?.length ?? 0,
     };
   });
@@ -201,6 +204,7 @@ async function run() {
     fpsLimit: FPS_LIMIT,
     fling: null,
     sustainedDrag: null,
+    coalescedBatching: null,
     blurCancel: null,
     foreignPointerCancel: null,
     finalReleaseStep: null,
@@ -298,6 +302,9 @@ async function run() {
       const settling = trace.frames.filter((frame) => frame.phase === 'settling');
       return {
         settlingFrames: settling.length,
+        settlingMs:
+          settling.length > 1 ? settling[settling.length - 1].at - settling[0].at : 0,
+        peakVelocity: settling.reduce((peak, frame) => Math.max(peak, Math.abs(frame.velocity)), 0),
         allUnfocused: settling.every((frame) => frame.focusOutlined === false),
         allTransitionsOff: settling.every((frame) => frame.transitioning === false),
       };
@@ -309,8 +316,11 @@ async function run() {
       coastAngle: coasting.angle,
       finalAngle: afterFling.angle,
       releaseVelocity: release.roamVelocity,
+      releaseInitialVelocity: release.roamReleaseVelocity,
       releaseTargetIndex: release.roamTargetIndex,
       coastVelocity: coasting.roamVelocity,
+      settlingPeakVelocity: flingTrace.peakVelocity,
+      settlingMs: Math.round(flingTrace.settlingMs),
       coastTargetIndex: coasting.roamTargetIndex,
       changedDuringDrag: duringDrag.angle !== beforeDrag.angle,
       focusClearedDuringDrag:
@@ -387,6 +397,91 @@ async function run() {
         afterSustained.focusOutlined === false && afterSustained.focusVisible === true,
       focusEvents: afterSustained.events - beforeSustained.events,
       finalPhaseIdle: afterSustained.roamPhase === 'idle',
+    };
+
+    // High-frequency coalesced moves are sampled for velocity but commit to
+    // the scene only once on the next animation frame.
+    const beforeCoalesced = await readState(page);
+    await page.mouse.move(920, 420);
+    await page.mouse.down();
+    const coalescedPointerId = await page.evaluate(() => globalThis.window.__roamPointerId);
+    await page.mouse.move(900, 420);
+    await page.waitForTimeout(30);
+    const beforeBatch = await readState(page);
+    const coalescedBatch = await page.evaluate(
+      ({ pointerId }) =>
+        new Promise((resolve) => {
+          const makeMove = (clientX, timeStamp) => {
+            const event = new PointerEvent('pointermove', {
+              bubbles: true,
+              buttons: 1,
+              clientX,
+              clientY: 420,
+              isPrimary: true,
+              pointerId,
+              pointerType: 'mouse',
+            });
+            Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+            return event;
+          };
+          const now = performance.now();
+          const samples = [
+            makeMove(880, now - 12),
+            makeMove(800, now - 9),
+            makeMove(720, now - 6),
+            makeMove(640, now - 3),
+          ];
+          const parent = makeMove(560, now);
+          Object.defineProperty(parent, 'getCoalescedEvents', {
+            value: () => samples,
+          });
+          globalThis.window.dispatchEvent(parent);
+          const wall = globalThis.window.__wallProbe;
+          const immediate = {
+            angle: wall?.angle ?? null,
+            inputSamples: wall?.dragInputSamples ?? 0,
+            batchFrames: wall?.dragBatchFrames ?? 0,
+          };
+          globalThis.window.requestAnimationFrame(() => {
+            globalThis.window.requestAnimationFrame(() => {
+              const committed = {
+                angle: wall?.angle ?? null,
+                inputSamples: wall?.dragInputSamples ?? 0,
+                batchFrames: wall?.dragBatchFrames ?? 0,
+              };
+              globalThis.window.dispatchEvent(
+                new PointerEvent('pointerup', {
+                  bubbles: true,
+                  button: 0,
+                  buttons: 0,
+                  clientX: 560,
+                  clientY: 420,
+                  isPrimary: true,
+                  pointerId,
+                  pointerType: 'mouse',
+                }),
+              );
+              resolve({ immediate, committed });
+            });
+          });
+        }),
+      { pointerId: coalescedPointerId },
+    );
+    await page.mouse.up();
+    await waitForRoamSettle(page, beforeCoalesced.events + 1);
+    const afterCoalesced = await readState(page);
+    result.coalescedBatching = {
+      capturedSamples: coalescedBatch.committed.inputSamples - beforeBatch.dragInputSamples,
+      committedFrames: coalescedBatch.committed.batchFrames - beforeBatch.dragBatchFrames,
+      deferredUntilFrame:
+        coalescedBatch.immediate.angle === beforeBatch.angle &&
+        coalescedBatch.immediate.batchFrames === beforeBatch.dragBatchFrames &&
+        coalescedBatch.committed.angle !== beforeBatch.angle,
+      angleApplied: coalescedBatch.committed.angle !== beforeBatch.angle,
+      focusParked:
+        afterCoalesced.focusOutlined === false && afterCoalesced.focusVisible === true,
+      focusEvents: afterCoalesced.events - beforeCoalesced.events,
+      finalPhaseIdle: afterCoalesced.roamPhase === 'idle',
     };
 
     // Losing the window during a drag must finish the gesture and return to
@@ -1168,6 +1263,13 @@ async function run() {
       result.sustainedDrag.finalPhaseIdle &&
       result.sustainedDrag.fps !== null &&
       result.sustainedDrag.fps >= FPS_LIMIT &&
+      result.coalescedBatching.capturedSamples === 5 &&
+      result.coalescedBatching.committedFrames === 1 &&
+      result.coalescedBatching.deferredUntilFrame &&
+      result.coalescedBatching.angleApplied &&
+      result.coalescedBatching.focusParked &&
+      result.coalescedBatching.focusEvents === 1 &&
+      result.coalescedBatching.finalPhaseIdle &&
       result.blurCancel.changedDuringDrag &&
       result.blurCancel.focusClearedDuringDrag &&
       result.blurCancel.events === 1 &&

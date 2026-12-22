@@ -8,6 +8,7 @@ export const ROAM_SPRING_STOP_COLUMNS_PER_SECOND = 0.05;
 export const WHEEL_LINE_PX = 16;
 export const WHEEL_PAGE_PX = 800;
 export const RELEASE_WINDOW_MS = 90;
+export const RELEASE_STALE_MS = 64;
 
 export interface RoamSample {
   x: number;
@@ -75,6 +76,11 @@ export function releaseColumnVelocity(
 ): number {
   const recent = samples.filter((sample) => sample.at >= now - windowMs && sample.at <= now);
   if (recent.length < 2) return 0;
+  const latestMovementAt = recent[recent.length - 1].at;
+  // Holding the pointer still before release means the gesture ended in a
+  // deliberate stop. Do not turn an older, fast segment into surprise inertia.
+  if (now - latestMovementAt > RELEASE_STALE_MS) return 0;
+  if (recent[recent.length - 1].at - recent[0].at < 8) return 0;
   const origin = recent[0].at;
   let count = 0;
   let sumT = 0;

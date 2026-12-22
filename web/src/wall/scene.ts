@@ -24,13 +24,13 @@ import {
 } from './roam.ts';
 import type { RoamSample } from './roam.ts';
 import {
-  DETAIL_ATLAS_COLUMNS,
-  DETAIL_ATLAS_ROWS,
-  DETAIL_ATLAS_TILE,
+  DETAIL_TEXTURE_LAYERS,
+  DETAIL_TEXTURE_TILE,
   coverSourceUrl,
   createCoverAtlas,
+  createDetailCoverArray,
 } from './texture.ts';
-import type { CoverAtlas } from './texture.ts';
+import type { CoverAtlas, DetailCoverArray } from './texture.ts';
 import {
   FOCUS_TRANSITION_MS,
   FOCUS_WEIGHT_EPSILON,
@@ -85,6 +85,9 @@ export interface WallProbe {
   roamPhase: 'idle' | 'drag' | 'settling';
   roamTargetIndex: number | null;
   roamVelocity: number;
+  roamReleaseVelocity: number;
+  dragInputSamples: number;
+  dragBatchFrames: number;
   setAngle: (degrees: number) => void;
   setTracks: (tracks: readonly WallTrack[]) => void;
   dispose: () => void;
@@ -97,6 +100,29 @@ declare global {
 }
 
 const STYLE_ID = 'wall-layout-style';
+
+function pointerEventTime(event: PointerEvent, fallback: number): number {
+  const stamp = event.timeStamp;
+  return Number.isFinite(stamp) && stamp > 0 && Math.abs(stamp - fallback) <= 250
+    ? stamp
+    : fallback;
+}
+
+function coalescedPointerEvents(event: PointerEvent): PointerEvent[] {
+  if (typeof event.getCoalescedEvents !== 'function') return [event];
+  let coalesced: PointerEvent[];
+  try {
+    coalesced = [...event.getCoalescedEvents()].filter(
+      (sample) => sample.pointerId === event.pointerId,
+    );
+  } catch {
+    return [event];
+  }
+  if (coalesced.length === 0) return [event];
+  const last = coalesced[coalesced.length - 1];
+  if (last.clientX === event.clientX && last.clientY === event.clientY) return coalesced;
+  return [...coalesced, event];
+}
 
 function injectStyle(): HTMLStyleElement {
   const existing = document.getElementById(STYLE_ID);
@@ -202,12 +228,16 @@ export function mountWall(
   const MAX_LOAD_HALF_COLUMNS = 20;
   const DETAIL_LOAD_HALF_COLUMNS = 6;
   const DETAIL_QUIET_MS = 100;
+  const DETAIL_FLUSH_MS = 32;
+  const HERO_FOCUS_DELAY_MS = 24;
+  const HERO_IMAGE_CACHE_SIZE = 12;
+  const MAX_ROAM_SAMPLES = 120;
   const PUMP_ANGLE_STEP = (6 * Math.PI) / 180;
   const ATLAS_FLUSH_MS = 300;
 
   let layout!: WallLayout;
   let atlas!: CoverAtlas;
-  let detailAtlas!: CoverAtlas;
+  let detailCovers!: DetailCoverArray;
   let cards!: WallCards;
   let hasWall = false;
   let loaded = new Set<number>();
@@ -218,6 +248,8 @@ export function mountWall(
   let detailInFlight = new Set<number>();
   let heroLoadedIndex: number | null = null;
   let heroRequest: { index: number; image: HTMLImageElement; token: number } | null = null;
+  let heroFailed = new Set<number>();
+  const heroImageCache = new Map<number, HTMLImageElement>();
   let heroToken = 0;
   let heroFocusSince = 0;
   let lastAngleChangeAt = performance.now();
@@ -235,11 +267,14 @@ export function mountWall(
   let frameHandle = 0;
   let lastFrameAt = performance.now();
   let lastAtlasFlushAt = 0;
+  let lastDetailFlushAt = 0;
+  let pendingDragRadians = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   let reducedMotion = reducedMotionQuery.matches;
-  let focusWeights: FocusWeights = new Map();
+  const EMPTY_FOCUS_WEIGHTS: FocusWeights = new Map();
+  let focusWeights: FocusWeights = EMPTY_FOCUS_WEIGHTS;
   let focusBrightnessAngle = 0;
   let roamActive = false;
   let wheelLastAt = 0;
@@ -258,6 +293,7 @@ export function mountWall(
     startY: number;
     lastX: number;
     dragging: boolean;
+    radiansPerPixel: number;
     samples: RoamSample[];
   } | null = null;
   let focusTransition: {
@@ -286,6 +322,21 @@ export function mountWall(
       if (pose.fill || !loaded.has(pose.index)) count += 1;
     }
     return count;
+  }
+
+  function rememberDetailImage(index: number, image: HTMLImageElement): void {
+    heroImageCache.delete(index);
+    heroImageCache.set(index, image);
+    while (heroImageCache.size > HERO_IMAGE_CACHE_SIZE) {
+      let removed = false;
+      for (const candidate of [...heroImageCache.keys()]) {
+        if (candidate === focusIndex) continue;
+        heroImageCache.delete(candidate);
+        removed = true;
+        break;
+      }
+      if (!removed) break;
+    }
   }
 
   function pumpBase(): void {
@@ -353,10 +404,8 @@ export function mountWall(
     if (disposed) return;
     const available = MAX_DETAIL_CONCURRENT - detailPending;
     if (available <= 0) return;
-    const covered =
-      detailInFlight.size === 0
-        ? detailLoaded
-        : new Set([...detailLoaded, ...detailInFlight]);
+    const covered = new Set([...detailLoaded, ...detailInFlight]);
+    if (heroRequest !== null) covered.add(heroRequest.index);
     const requests = planCoverLoads({
       poses: layout.poses,
       viewAngle: viewAngleFromRotation(cards.group.rotation.y),
@@ -390,21 +439,15 @@ export function mountWall(
           .then(() => {
             if (requestGeneration !== generation || disposed) return;
             finish();
-            const evicted = detailAtlas.assign(request.index, image);
+            const evicted = detailCovers.assign(request.index, image);
             if (evicted !== undefined) detailLoaded.delete(evicted);
             detailLoaded.add(request.index);
+            rememberDetailImage(request.index, image);
             probe.detailCoverLoaded = detailLoaded.size;
             cards.detail.commit();
             if (request.index === focusIndex) {
               cancelHeroRequest();
-              heroLoadedIndex = request.index;
-              probe.heroCoverIndex = request.index;
-              cards.hero.setImage(
-                request.index,
-                image,
-                layout.poses[request.index]?.track?.playable === false ? 1 : 0,
-              );
-              applyFocusGeometry(focusWeights, focusBrightnessAngle);
+              showHeroImage(request.index, image);
             }
             requestDetailPump();
           });
@@ -450,6 +493,17 @@ export function mountWall(
     heroRequest = null;
   }
 
+  function showHeroImage(index: number, image: HTMLImageElement): void {
+    heroLoadedIndex = index;
+    probe.heroCoverIndex = index;
+    cards.hero.setImage(
+      index,
+      image,
+      layout.poses[index]?.track?.playable === false ? 1 : 0,
+    );
+    applyFocusGeometry(focusWeights, focusBrightnessAngle);
+  }
+
   function requestHeroForFocus(): void {
     if (disposed) return;
     const index = focusIndex;
@@ -460,17 +514,24 @@ export function mountWall(
       pose.fill ||
       pose.track === null ||
       pose.track.coverUrl === '' ||
-      detailFailed.has(index)
+      detailFailed.has(index) ||
+      heroFailed.has(index)
     ) {
       cancelHeroRequest();
       return;
     }
     if (heroLoadedIndex === index || heroRequest?.index === index) return;
     cancelHeroRequest();
-    if (!detailLoaded.has(index)) return;
+    const cached = heroImageCache.get(index);
+    if (cached !== undefined) {
+      showHeroImage(index, cached);
+      return;
+    }
+    // A foreground request already downloading this cover will hand it to the
+    // hero layer as soon as it decodes; avoid fetching the same URL twice.
+    if (detailInFlight.has(index)) return;
 
     const coverUrl = pose.track.coverUrl;
-    const heroGrey = pose.track.playable ? 0 : 1;
     const requestGeneration = generation;
     const requestToken = ++heroToken;
     const image = new Image();
@@ -498,22 +559,36 @@ export function mountWall(
             return;
           }
           finish();
-          heroLoadedIndex = index;
-          probe.heroCoverIndex = index;
-          cards.hero.setImage(index, image, heroGrey);
-          applyFocusGeometry(focusWeights, focusBrightnessAngle);
+          rememberDetailImage(index, image);
+          if (!detailLoaded.has(index)) {
+            const evicted = detailCovers.assign(index, image);
+            if (evicted !== undefined) detailLoaded.delete(evicted);
+            detailLoaded.add(index);
+            probe.detailCoverLoaded = detailLoaded.size;
+            cards.detail.commit();
+          }
+          showHeroImage(index, image);
         });
     };
     image.onerror = (): void => {
       if (requestGeneration !== generation || requestToken !== heroToken) return;
       finish();
+      heroFailed.add(index);
+      if (!detailLoaded.has(index) && !detailFailed.has(index)) {
+        detailFailed.add(index);
+        probe.detailCoverFailed = detailFailed.size;
+      }
     };
     pendingImages.add(image);
     image.src = coverSourceUrl(coverUrl, 'large');
   }
 
   function maybeRequestHeroForFocus(now: number): void {
-    if (now - heroFocusSince < 100 || heroRequest !== null || heroLoadedIndex === focusIndex) {
+    if (
+      now - heroFocusSince < HERO_FOCUS_DELAY_MS ||
+      heroRequest !== null ||
+      heroLoadedIndex === focusIndex
+    ) {
       return;
     }
     if ((focusWeights.get(focusIndex) ?? 0) < 0.02) return;
@@ -653,13 +728,16 @@ export function mountWall(
 
   function beginRoam(): void {
     cancelHeroRequest();
+    pendingDragRadians = 0;
+    probe.dragInputSamples = 0;
+    probe.dragBatchFrames = 0;
     roamActive = true;
     stopRoamMotion();
     probe.roamPhase = 'drag';
     focusTransition = null;
     probe.transitioning = false;
     probe.transitionProgress = 1;
-    applyFocusGeometry(new Map(), cards.group.rotation.y);
+    applyFocusGeometry(EMPTY_FOCUS_WEIGHTS, cards.group.rotation.y);
     labelsDirty = true;
   }
 
@@ -673,10 +751,23 @@ export function mountWall(
     cards.group.rotation.y += deltaRadians;
     applyRotationToUi(cards.group.rotation.y);
     if (roamActive) {
-      applyFocusGeometry(new Map(), cards.group.rotation.y);
+      applyFocusGeometry(EMPTY_FOCUS_WEIGHTS, cards.group.rotation.y);
     }
     labelsDirty = true;
     if (syncLabels) updateLabels();
+  }
+
+  function queueDragRotation(deltaRadians: number): void {
+    if (!Number.isFinite(deltaRadians) || deltaRadians === 0) return;
+    pendingDragRadians += deltaRadians;
+  }
+
+  function flushPendingDragRotation(): void {
+    if (pendingDragRadians === 0) return;
+    const deltaRadians = pendingDragRadians;
+    pendingDragRadians = 0;
+    probe.dragBatchFrames += 1;
+    applyRoamRotation(deltaRadians, false);
   }
 
   function parkRoamFocus(index: number): void {
@@ -691,7 +782,7 @@ export function mountWall(
     focusTransition = null;
     probe.transitioning = false;
     probe.transitionProgress = 1;
-    applyFocusGeometry(new Map(), cards.group.rotation.y);
+    applyFocusGeometry(EMPTY_FOCUS_WEIGHTS, cards.group.rotation.y);
     applyRotationToUi(cards.group.rotation.y);
     probe.focusIndex = next;
     probe.focusTitle = hasTracks ? (pose?.track?.title ?? '') : '';
@@ -748,7 +839,8 @@ export function mountWall(
     probe.roamPhase = 'settling';
     probe.roamTargetIndex = targetIndex;
     probe.roamVelocity = speed;
-    applyFocusGeometry(new Map(), rotation);
+    probe.roamReleaseVelocity = speed;
+    applyFocusGeometry(EMPTY_FOCUS_WEIGHTS, rotation);
     labelsDirty = true;
   }
 
@@ -766,7 +858,7 @@ export function mountWall(
     if (step.settled) {
       cards.group.rotation.y = wrapAngle(spring.targetRotation);
       applyRotationToUi(cards.group.rotation.y);
-      applyFocusGeometry(new Map(), cards.group.rotation.y);
+      applyFocusGeometry(EMPTY_FOCUS_WEIGHTS, cards.group.rotation.y);
       labelsDirty = true;
       parkRoamFocus(spring.targetIndex);
       return;
@@ -774,7 +866,7 @@ export function mountWall(
     if (step.deltaColumns !== 0) {
       cards.group.rotation.y += step.deltaColumns * layout.angularStep;
       applyRotationToUi(cards.group.rotation.y);
-      applyFocusGeometry(new Map(), cards.group.rotation.y);
+      applyFocusGeometry(EMPTY_FOCUS_WEIGHTS, cards.group.rotation.y);
       labelsDirty = true;
     }
     spring.offsetColumns += step.deltaColumns;
@@ -828,7 +920,7 @@ export function mountWall(
       focusIndex = next;
       focusTransition = null;
       if (turn && valid) cards.group.rotation.y = focusAngleOf(pose);
-      const weights: FocusWeights = valid ? new Map([[next, 1]]) : new Map();
+      const weights: FocusWeights = valid ? new Map([[next, 1]]) : EMPTY_FOCUS_WEIGHTS;
       applyFocusGeometry(weights, valid ? pose.angle : cards.group.rotation.y);
       probe.transitioning = false;
       probe.transitionProgress = 1;
@@ -927,6 +1019,8 @@ export function mountWall(
     pendingImages.clear();
     inFlight = new Set<number>();
     detailInFlight = new Set<number>();
+    heroFailed = new Set<number>();
+    heroImageCache.clear();
     pending = 0;
     detailPending = 0;
     heroLoadedIndex = null;
@@ -942,19 +1036,18 @@ export function mountWall(
       scene.remove(cards.group);
       cards.dispose();
       atlas.dispose();
-      detailAtlas.dispose();
+      detailCovers.dispose();
     }
 
     trackCount = nextTracks.length;
     layout = computeWallLayout(nextTracks, { minimumColumns: minimumWallColumns(nextTracks.length) });
     atlas = createCoverAtlas(layout.poses.length);
-    detailAtlas = createCoverAtlas(
+    detailCovers = createDetailCoverArray(
       layout.poses.length,
-      DETAIL_ATLAS_COLUMNS,
-      DETAIL_ATLAS_ROWS,
-      DETAIL_ATLAS_TILE,
+      DETAIL_TEXTURE_LAYERS,
+      DETAIL_TEXTURE_TILE,
     );
-    cards = createCards(layout, atlas, detailAtlas);
+    cards = createCards(layout, atlas, detailCovers);
     scene.add(cards.group);
     hasWall = true;
 
@@ -1023,6 +1116,9 @@ export function mountWall(
     roamPhase: 'idle',
     roamTargetIndex: null,
     roamVelocity: 0,
+    roamReleaseVelocity: 0,
+    dragInputSamples: 0,
+    dragBatchFrames: 0,
     setAngle(degrees: number) {
       stopRoamMotion();
       roamActive = false;
@@ -1068,7 +1164,7 @@ export function mountWall(
       if (hasWall) {
         scene.remove(cards.group);
         atlas.dispose();
-        detailAtlas.dispose();
+        detailCovers.dispose();
         cards.dispose();
       }
       renderer.dispose();
@@ -1153,6 +1249,7 @@ export function mountWall(
     const active = gesture;
     if (active === null) return;
     gesture = null;
+    pendingDragRadians = 0;
     if (renderer.domElement.hasPointerCapture(active.pointerId)) {
       renderer.domElement.releasePointerCapture(active.pointerId);
     }
@@ -1182,7 +1279,7 @@ export function mountWall(
     if (hadRoam) {
       roamActive = true;
       probe.roamPhase = 'drag';
-      applyFocusGeometry(new Map(), cards.group.rotation.y);
+      applyFocusGeometry(EMPTY_FOCUS_WEIGHTS, cards.group.rotation.y);
       updateLabels();
     }
     const now = performance.now();
@@ -1193,6 +1290,7 @@ export function mountWall(
       startY: event.clientY,
       lastX: event.clientX,
       dragging: false,
+      radiansPerPixel: 0,
       samples: [{ x: event.clientX, at: now }],
     };
   }
@@ -1214,16 +1312,17 @@ export function mountWall(
       if (!cancelled) {
         const step = clientX - active.lastX;
         if (step !== 0) {
-          applyRoamRotation(dragRotationDelta(step, currentRoamSensitivity()));
+          queueDragRotation(dragRotationDelta(step, active.radiansPerPixel));
+          active.lastX = clientX;
+          pushPointerSample(active, clientX, now);
         }
-        active.lastX = clientX;
       }
+      flushPendingDragRotation();
       if (cancelled || reducedMotion) {
         if (reducedMotion) settleRoamImmediately();
         else beginMagneticSettle(0, now);
         return;
       }
-      active.samples.push({ x: clientX, at: now });
       const width = renderer.domElement.clientWidth || window.innerWidth;
       beginMagneticSettle(releaseColumnVelocity(active.samples, width, now), now);
       return;
@@ -1242,6 +1341,55 @@ export function mountWall(
     }
   }
 
+  function pushPointerSample(
+    active: NonNullable<typeof gesture>,
+    x: number,
+    at: number,
+  ): void {
+    const previous = active.samples[active.samples.length - 1];
+    const timestamp = previous !== undefined && at < previous.at ? previous.at : at;
+    if (
+      previous !== undefined &&
+      previous.x === x &&
+      Math.abs(previous.at - timestamp) < 0.01
+    ) {
+      return;
+    }
+    active.samples.push({ x, at: timestamp });
+    if (active.samples.length > MAX_ROAM_SAMPLES) {
+      active.samples.splice(0, active.samples.length - MAX_ROAM_SAMPLES);
+    }
+  }
+
+  function processPointerPosition(
+    active: NonNullable<typeof gesture>,
+    clientX: number,
+    clientY: number,
+    at: number,
+  ): void {
+    if (!active.dragging) {
+      pushPointerSample(active, clientX, at);
+      const dx = clientX - active.startX;
+      const dy = clientY - active.startY;
+      if (!dragExceededThreshold(dx, dy)) return;
+      active.dragging = true;
+      active.lastX = active.startX;
+      active.radiansPerPixel = currentRoamSensitivity();
+      if (renderer.domElement.hasPointerCapture(active.pointerId) === false) {
+        renderer.domElement.setPointerCapture(active.pointerId);
+      }
+      renderer.domElement.style.cursor = 'grabbing';
+      beginRoam();
+    }
+    probe.dragInputSamples += 1;
+    const step = clientX - active.lastX;
+    if (step !== 0) {
+      queueDragRotation(dragRotationDelta(step, active.radiansPerPixel));
+    }
+    active.lastX = clientX;
+    pushPointerSample(active, clientX, at);
+  }
+
   function onPointerMove(event: PointerEvent): void {
     const active = gesture;
     if (active === null || event.pointerId !== active.pointerId) return;
@@ -1250,25 +1398,14 @@ export function mountWall(
       finishGesture(event.clientX, event.clientY, now, true);
       return;
     }
-    if (!active.dragging) {
-      const dx = event.clientX - active.startX;
-      const dy = event.clientY - active.startY;
-      if (!dragExceededThreshold(dx, dy)) return;
-      active.dragging = true;
-      active.lastX = active.startX;
-      if (renderer.domElement.hasPointerCapture(active.pointerId) === false) {
-        renderer.domElement.setPointerCapture(event.pointerId);
-      }
-      renderer.domElement.style.cursor = 'grabbing';
-      beginRoam();
+    for (const sample of coalescedPointerEvents(event)) {
+      processPointerPosition(
+        active,
+        sample.clientX,
+        sample.clientY,
+        pointerEventTime(sample, now),
+      );
     }
-    const step = event.clientX - active.lastX;
-    if (step !== 0) {
-      applyRoamRotation(dragRotationDelta(step, currentRoamSensitivity()), false);
-    }
-    active.lastX = event.clientX;
-    active.samples.push({ x: event.clientX, at: now });
-    if (active.samples.length > 16) active.samples.shift();
   }
 
   function onPointerUp(event: PointerEvent): void {
@@ -1339,6 +1476,7 @@ export function mountWall(
     const now = performance.now();
     const deltaMs = Math.min(Math.max(0, now - lastFrameAt), 100);
     lastFrameAt = now;
+    flushPendingDragRotation();
     if (roamSpring !== null) advanceRoamSpring(now);
     advanceFocusTransition(now);
     pumpDetailIfQuiet(now);
@@ -1356,18 +1494,21 @@ export function mountWall(
     if (coverOpacityChanged) cards.cover.commit();
     let detailOpacityChanged = false;
     for (const index of detailLoaded) {
-      if (detailAtlas.uvScale[index * 2] === 0) continue;
-      const value = detailAtlas.opacity[index];
+      if (detailCovers.layer[index] === 0 && detailCovers.slotOf(index) === undefined) continue;
+      const value = detailCovers.opacity[index];
       if (value < 1) {
-        detailAtlas.opacity[index] = Math.min(1, value + deltaMs / 300);
+        detailCovers.opacity[index] = Math.min(1, value + deltaMs / 300);
         detailOpacityChanged = true;
       }
     }
     if (detailOpacityChanged) cards.detail.commit();
     if (now - lastAtlasFlushAt >= ATLAS_FLUSH_MS) {
       atlas.flush();
-      detailAtlas.flush();
       lastAtlasFlushAt = now;
+    }
+    if (!roamActive && now - lastDetailFlushAt >= DETAIL_FLUSH_MS) {
+      detailCovers.flush();
+      lastDetailFlushAt = now;
     }
     renderer.render(scene, camera);
     frameHandle = requestAnimationFrame(frame);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { WallLayout, WallPose } from './layout.ts';
-import type { CoverAtlas } from './texture.ts';
+import type { CoverAtlas, DetailCoverArray } from './texture.ts';
 import {
   focusAdvanceAt,
   focusHeightOffsetAt,
@@ -88,8 +88,7 @@ export interface WallCards {
     commit: () => void;
   };
   detail: {
-    uvOffset: Float32Array;
-    uvScale: Float32Array;
+    layer: Float32Array;
     opacity: Float32Array;
     commit: () => void;
   };
@@ -104,7 +103,7 @@ export interface WallCards {
 export function createCards(
   layout: WallLayout,
   coverAtlas: CoverAtlas,
-  detailAtlas: CoverAtlas,
+  detailCovers: DetailCoverArray,
 ): WallCards {
   const brightness = createBrightnessUniforms({ fadeDistance: layout.angularStep * 6 });
   const geometry = new THREE.BoxGeometry(layout.cardWidth, layout.cardHeight, CARD_DEPTH);
@@ -121,21 +120,21 @@ export function createCards(
   const coverMaterial = new THREE.ShaderMaterial({
     uniforms: {
       map: { value: coverAtlas.texture },
-      detailMap: { value: detailAtlas.texture },
+      detailMap: { value: detailCovers.texture },
       ...brightness,
     },
     vertexShader: `
       attribute vec2 uvOffset;
       attribute vec2 uvScale;
       attribute float instanceOpacity;
-      attribute vec2 detailUvOffset;
-      attribute vec2 detailUvScale;
+      attribute float detailLayer;
       attribute float detailOpacity;
       attribute float aAngle;
       attribute float aGrey;
       ${BRIGHTNESS_UNIFORM_DECL}
       varying vec2 vUv;
       varying vec2 vDetailUv;
+      varying float vDetailLayer;
       varying float vOpacity;
       varying float vDetailOpacity;
       varying float vBrightness;
@@ -143,7 +142,9 @@ export function createCards(
       ${BRIGHTNESS_GLSL}
       void main() {
         vUv = uvOffset + uv * uvScale;
-        vDetailUv = detailUvOffset + uv * detailUvScale;
+        // DataArrayTexture rows are uploaded top-to-bottom with flipY disabled.
+        vDetailUv = vec2(uv.x, 1.0 - uv.y);
+        vDetailLayer = detailLayer;
         vOpacity = instanceOpacity;
         vDetailOpacity = detailOpacity;
         vGrey = aGrey;
@@ -153,9 +154,10 @@ export function createCards(
     `,
     fragmentShader: `
       uniform sampler2D map;
-      uniform sampler2D detailMap;
+      uniform sampler2DArray detailMap;
       varying vec2 vUv;
       varying vec2 vDetailUv;
+      varying float vDetailLayer;
       varying float vOpacity;
       varying float vDetailOpacity;
       varying float vBrightness;
@@ -163,7 +165,9 @@ export function createCards(
       void main() {
         vec4 base = texture2D(map, vUv);
         vec4 detail = vec4(0.0);
-        if (vDetailOpacity > 0.001) detail = texture2D(detailMap, vDetailUv);
+        if (vDetailOpacity > 0.001) {
+          detail = texture(detailMap, vec3(vDetailUv, vDetailLayer));
+        }
         float detailMix = clamp(vDetailOpacity * detail.a, 0.0, 1.0);
         vec4 texel = mix(base, detail, detailMix);
         float alpha = max(base.a * vOpacity, detailMix);
@@ -180,14 +184,12 @@ export function createCards(
   const coverUvOffsetAttribute = new THREE.InstancedBufferAttribute(coverAtlas.uvOffset, 2);
   const coverUvScaleAttribute = new THREE.InstancedBufferAttribute(coverAtlas.uvScale, 2);
   const coverOpacityAttribute = new THREE.InstancedBufferAttribute(coverAtlas.opacity, 1);
-  const detailUvOffsetAttribute = new THREE.InstancedBufferAttribute(detailAtlas.uvOffset, 2);
-  const detailUvScaleAttribute = new THREE.InstancedBufferAttribute(detailAtlas.uvScale, 2);
-  const detailOpacityAttribute = new THREE.InstancedBufferAttribute(detailAtlas.opacity, 1);
+  const detailLayerAttribute = new THREE.InstancedBufferAttribute(detailCovers.layer, 1);
+  const detailOpacityAttribute = new THREE.InstancedBufferAttribute(detailCovers.opacity, 1);
   coverGeometry.setAttribute('uvOffset', coverUvOffsetAttribute);
   coverGeometry.setAttribute('uvScale', coverUvScaleAttribute);
   coverGeometry.setAttribute('instanceOpacity', coverOpacityAttribute);
-  coverGeometry.setAttribute('detailUvOffset', detailUvOffsetAttribute);
-  coverGeometry.setAttribute('detailUvScale', detailUvScaleAttribute);
+  coverGeometry.setAttribute('detailLayer', detailLayerAttribute);
   coverGeometry.setAttribute('detailOpacity', detailOpacityAttribute);
 
   const texture = noteTexture();
@@ -286,10 +288,18 @@ export function createCards(
   }
 
   function setFocusWeights(nextWeights: FocusWeights, focusAngle: number): void {
+    if (weights.size === 0 && nextWeights.size === 0) {
+      brightness.uFocusAngle.value = focusAngle;
+      return;
+    }
     const changed = new Set<number>([...weights.keys(), ...nextWeights.keys()]);
+    let geometryChanged = false;
     for (const index of changed) {
       const next = nextWeights.get(index) ?? 0;
-      if ((weights.get(index) ?? 0) !== next) setWeightAt(index, next);
+      if ((weights.get(index) ?? 0) !== next) {
+        setWeightAt(index, next);
+        geometryChanged = true;
+      }
     }
     weights = new Map([...nextWeights].filter(([, value]) => value >= 0.0001));
     const entry = [...weights].sort((a, b) => b[1] - a[1])[0];
@@ -320,9 +330,11 @@ export function createCards(
       }
     }
     brightness.uFocusAngle.value = focusAngle;
-    cards.instanceMatrix.needsUpdate = true;
-    covers.instanceMatrix.needsUpdate = true;
-    notes.instanceMatrix.needsUpdate = true;
+    if (geometryChanged) {
+      cards.instanceMatrix.needsUpdate = true;
+      covers.instanceMatrix.needsUpdate = true;
+      notes.instanceMatrix.needsUpdate = true;
+    }
   }
   return {
     group,
@@ -338,12 +350,10 @@ export function createCards(
       },
     },
     detail: {
-      uvOffset: detailAtlas.uvOffset,
-      uvScale: detailAtlas.uvScale,
-      opacity: detailAtlas.opacity,
+      layer: detailCovers.layer,
+      opacity: detailCovers.opacity,
       commit(): void {
-        detailUvOffsetAttribute.needsUpdate = true;
-        detailUvScaleAttribute.needsUpdate = true;
+        detailLayerAttribute.needsUpdate = true;
         detailOpacityAttribute.needsUpdate = true;
       },
     },

@@ -4,6 +4,7 @@ import {
   ROAM_COLUMNS_PER_VIEWPORT,
   ROAM_MAX_COLUMNS_PER_SECOND,
   ROAM_SPRING_OMEGA,
+  RELEASE_STALE_MS,
   clampRoamVelocity,
   columnsFromPixels,
   dragExceededThreshold,
@@ -125,6 +126,17 @@ describe('release velocity', () => {
         100,
       ),
     ).toBe(0);
+  });
+
+  it('does not coast from an older movement when the pointer rests before release', () => {
+    const samples = [
+      { x: 900, at: 0 },
+      { x: 600, at: 24 },
+      { x: 300, at: 48 },
+    ];
+    expect(RELEASE_STALE_MS).toBe(64);
+    expect(releaseColumnVelocity(samples, 1280, 48 + 20)).toBeGreaterThan(0);
+    expect(releaseColumnVelocity(samples, 1280, 48 + RELEASE_STALE_MS + 1)).toBe(0);
   });
 });
 

@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   BASE_ATLAS_TILE,
-  DETAIL_ATLAS_COLUMNS,
-  DETAIL_ATLAS_ROWS,
-  DETAIL_ATLAS_TILE,
+  DETAIL_TEXTURE_LAYERS,
+  DETAIL_TEXTURE_TILE,
   coverSourceUrl,
 } from './texture.ts';
 
@@ -24,9 +23,10 @@ describe('coverSourceUrl', () => {
     );
   });
 
-  it('provides a sharper detail atlas while bounding its slot count', () => {
-    expect(DETAIL_ATLAS_TILE).toBe(256);
-    expect(DETAIL_ATLAS_TILE).toBeGreaterThan(BASE_ATLAS_TILE);
-    expect(DETAIL_ATLAS_COLUMNS * DETAIL_ATLAS_ROWS).toBe(65);
+  it('provides a 512px layered foreground texture without exceeding the 800px source', () => {
+    expect(DETAIL_TEXTURE_TILE).toBe(512);
+    expect(DETAIL_TEXTURE_TILE).toBeGreaterThan(BASE_ATLAS_TILE * 3);
+    expect(DETAIL_TEXTURE_TILE).toBeLessThanOrEqual(800);
+    expect(DETAIL_TEXTURE_LAYERS).toBe(65);
   });
 });
