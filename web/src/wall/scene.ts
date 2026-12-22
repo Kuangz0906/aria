@@ -206,7 +206,8 @@ export function mountWall(
   let lastAtlasFlushAt = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reducedMotion = reducedMotionQuery.matches;
   let focusWeights: FocusWeights = new Map();
   let focusAlignments: FocusAlignments = new Map();
   let focusBrightnessAngle = 0;
@@ -721,6 +722,7 @@ export function mountWall(
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
+      reducedMotionQuery.removeEventListener('change', onReducedMotionChange);
       if (hasWall) {
         scene.remove(cards.group);
         atlas.dispose();
@@ -741,6 +743,18 @@ export function mountWall(
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     updateLabels();
+  }
+
+  function onReducedMotionChange(event: MediaQueryListEvent): void {
+    reducedMotion = event.matches;
+    if (!reducedMotion) return;
+    if (focusTransition !== null) {
+      focusTransition.startedAt = performance.now() - focusTransition.durationMs;
+    }
+    if (roamActive && gesture?.dragging !== true) {
+      stopRoamMotion();
+      settleRoam();
+    }
   }
 
   function shouldIgnoreWallNavigationKey(event: KeyboardEvent): boolean {
@@ -827,6 +841,13 @@ export function mountWall(
     }
     renderer.domElement.style.cursor = '';
     if (active.dragging) {
+      if (!cancelled) {
+        const step = clientX - active.lastX;
+        if (step !== 0) {
+          applyRoamRotation(dragRotationDelta(step, currentRoamSensitivity()));
+        }
+        active.lastX = clientX;
+      }
       if (cancelled || reducedMotion) {
         settleRoam();
         return;
@@ -875,10 +896,12 @@ export function mountWall(
   }
 
   function onPointerUp(event: PointerEvent): void {
+    if (gesture?.pointerId !== event.pointerId) return;
     finishGesture(event.clientX, event.clientY, performance.now(), false);
   }
 
   function onPointerCancel(event: PointerEvent): void {
+    if (gesture?.pointerId !== event.pointerId) return;
     finishGesture(event.clientX, event.clientY, performance.now(), true);
   }
 
@@ -917,6 +940,7 @@ export function mountWall(
   window.addEventListener('blur', onWindowBlur);
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);
+  reducedMotionQuery.addEventListener('change', onReducedMotionChange);
   const frame = (): void => {
     if (disposed) return;
     const now = performance.now();

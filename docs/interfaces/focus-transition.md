@@ -43,7 +43,7 @@ export function focusHeightOffsetAt(rowY: number, weight: number): number;
 - `focusAngleAt` 沿 `[-π, π]` 的最短角差插值；返回未归一化的连续角度，避免跨越 0/2π 时倒转整圈。`progress=0/1` 精确返回起止角。
 - `settleFocusWeights` 在进度 `FOCUS_HANDOFF_AT=0.4` 前让旧权重平滑降到 0，同时只让新卡升到 `FOCUS_HANDOFF_WEIGHT=0.08`。交接后新卡以缓出三次曲线 `1-(1-u)³`（`u=(progress-0.4)/0.6`）从 0.08 弹到 1，不超调；进度 0.5 时权重约为 0.468，缩放已到 1.37 倍，避免放大全部堆在动画尾部。真正显著放大的始终只有一张，同时任一帧都有非零焦点权重。低于 `0.0001` 的残留不写入结果，传入 Map 不变。
 - `settleFocusAlignments` 独立控制位置：新卡在进度 `FOCUS_ARRIVAL_AT=0.3` 前到达焦点视角，`FOCUS_ALIGNMENT_RAMP_MS=90` 内把旧卡稳定在当前视角；旧卡在交接前的最后 8% 进度沿环面返回墙位，因此交接时新卡已居中并准备弹出。中断时从上一帧的权重和对齐强度续接，不跳回起点。
-- 权重为 0 时缩放 1、前移 0；权重为 1 时缩放 `FOCUS_SCALE`、前移 `FOCUS_ADVANCE`。纵向偏移取 `max(weight, alignment)`，让新卡到达焦点位时已完成上下归位，避免它在接管轮廓的瞬间被视口上、下缘裁切。系统启用“减少动态效果”时直接落终态。
+- 权重为 0 时缩放 1、前移 0；权重为 1 时缩放 `FOCUS_SCALE`、前移 `FOCUS_ADVANCE`。纵向偏移取 `max(weight, alignment)`，让新卡到达焦点位时已完成上下归位，避免它在接管轮廓的瞬间被视口上、下缘裁切。系统启用“减少动态效果”时直接落终态；页面挂载后系统偏好改为减少动态时，正在运行的过渡也在下一帧直接收敛。
 
 ## 卡片几何与附属层
 

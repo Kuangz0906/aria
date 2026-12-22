@@ -66,6 +66,14 @@ async function waitForMount(page) {
 async function installEvents(page) {
   await page.evaluate(() => {
     globalThis.window.__roamEvents = [];
+    globalThis.window.__roamPointerId = null;
+    globalThis.window.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event.isPrimary) globalThis.window.__roamPointerId = event.pointerId;
+      },
+      { capture: true },
+    );
     globalThis.window.addEventListener('wall:focuschange', (event) => {
       const detail = event instanceof CustomEvent ? event.detail : null;
       globalThis.window.__roamEvents.push({
@@ -169,10 +177,13 @@ async function run() {
     fling: null,
     sustainedDrag: null,
     blurCancel: null,
+    foreignPointerCancel: null,
+    finalReleaseStep: null,
     tap: null,
     cardClick: null,
     wheelHorizontal: null,
     wheelVertical: null,
+    dynamicReducedMotion: null,
     reducedMotion: null,
     consoleErrors: [],
     evidence: ['artifacts/wall-roam.png', 'artifacts/wall-roam-drag.png'],
@@ -315,6 +326,81 @@ async function run() {
         afterBlurRelease.transitioning === false,
     };
 
+    // A second touch/stylus pointer must not finish the active primary drag.
+    const beforeForeignPointer = await readState(page);
+    await page.mouse.move(840, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 5; step += 1) {
+      await page.mouse.move(840 - step * 24, 400);
+      await page.waitForTimeout(16);
+    }
+    const duringForeignPointer = await readState(page);
+    await page.evaluate(() => {
+      globalThis.window.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          buttons: 0,
+          clientX: 80,
+          clientY: 80,
+          isPrimary: false,
+          pointerId: 99,
+          pointerType: 'touch',
+        }),
+      );
+    });
+    await page.waitForTimeout(60);
+    const afterForeignPointer = await readState(page);
+    await page.mouse.up();
+    await waitForSettle(page, beforeForeignPointer.events + 1);
+    const afterForeignSettle = await readState(page);
+    result.foreignPointerCancel = {
+      ignoredDuringDrag:
+        afterForeignPointer.angle === duringForeignPointer.angle &&
+        afterForeignPointer.focusOutlined === false &&
+        afterForeignPointer.transitioning === false &&
+        afterForeignPointer.events === duringForeignPointer.events,
+      settledOnPrimaryRelease:
+        afterForeignSettle.events === beforeForeignPointer.events + 1 &&
+        afterForeignSettle.focusOutlined &&
+        afterForeignSettle.focusVisible &&
+        afterForeignSettle.transitioning === false,
+    };
+
+    // Some pointers report their last travel only in pointerup. Apply that
+    // final delta before settling so a held-then-fast release still follows
+    // the pointer instead of dropping the last few hundred pixels.
+    const beforeFinalStep = await readState(page);
+    await page.mouse.move(820, 400);
+    await page.mouse.down();
+    const finalPointerId = await page.evaluate(() => globalThis.window.__roamPointerId);
+    await page.mouse.move(780, 400);
+    await page.waitForTimeout(110);
+    await page.evaluate((pointerId) => {
+      globalThis.window.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          button: 0,
+          buttons: 0,
+          clientX: 520,
+          clientY: 400,
+          isPrimary: true,
+          pointerId,
+          pointerType: 'mouse',
+        }),
+      );
+    }, finalPointerId);
+    await waitForSettle(page, beforeFinalStep.events + 1);
+    const afterFinalStep = await readState(page);
+    await page.mouse.up();
+    const beforeColumn = Math.floor((beforeFinalStep.focusIndex ?? 0) / 5);
+    const expectedFinalIndex = ((beforeColumn + 1) % 400) * 5 + 2;
+    result.finalReleaseStep = {
+      beforeIndex: beforeFinalStep.focusIndex,
+      expectedIndex: expectedFinalIndex,
+      focusIndex: afterFinalStep.focusIndex,
+      matched: afterFinalStep.focusIndex === expectedFinalIndex,
+    };
+
     // A move below the five pixel threshold stays a click and keeps the current focus while moving.
     const beforeTap = await readState(page);
     await page.mouse.move(640, 400);
@@ -415,6 +501,43 @@ async function run() {
       existsSync(join(artifactsDir, 'wall-roam.png')) &&
       existsSync(join(artifactsDir, 'wall-roam-drag.png'));
 
+    // A preference change while a transition is already running must finish
+    // that transition immediately, not wait for the next page mount.
+    const beforeDynamicReducedMotion = await readState(page);
+    const dynamicTarget = (beforeDynamicReducedMotion.focusIndex ?? 0) + 1;
+    await page.evaluate((index) => globalThis.window.__wallProbe?.setFocus(index), dynamicTarget);
+    await page.waitForFunction(
+      () => globalThis.window.__wallProbe?.transitioning === true,
+      null,
+      { timeout: 1000, polling: 10 },
+    );
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(
+      (expectedIndex) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall?.focusIndex === expectedIndex &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1 &&
+          wall.focusOutlined === true &&
+          wall.focusVisible === true
+        );
+      },
+      dynamicTarget,
+      { timeout: 1000, polling: 10 },
+    );
+    const afterDynamicReducedMotion = await readState(page);
+    result.dynamicReducedMotion = {
+      targetIndex: dynamicTarget,
+      focusIndex: afterDynamicReducedMotion.focusIndex,
+      transitionCompleted:
+        afterDynamicReducedMotion.focusIndex === dynamicTarget &&
+        afterDynamicReducedMotion.transitioning === false &&
+        afterDynamicReducedMotion.focusOutlined &&
+        afterDynamicReducedMotion.focusVisible,
+    };
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
     // Reduced motion keeps direct dragging but lands focus immediately with no coasting.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.reload({ waitUntil: 'commit' });
@@ -465,6 +588,9 @@ async function run() {
       result.blurCancel.events === 1 &&
       result.blurCancel.focusSettled &&
       result.blurCancel.stableAfterRelease &&
+      result.foreignPointerCancel.ignoredDuringDrag &&
+      result.foreignPointerCancel.settledOnPrimaryRelease &&
+      result.finalReleaseStep.matched &&
       result.tap.events === 1 &&
       result.tap.stayedFocusedDuringMove &&
       result.tap.focusIndexUnchanged &&
@@ -484,6 +610,7 @@ async function run() {
       result.wheelVertical.inertiaAfterWheel &&
       result.wheelVertical.focusEvents === 1 &&
       result.wheelVertical.focusSettled &&
+      result.dynamicReducedMotion.transitionCompleted &&
       result.reducedMotion.changedDuringDrag &&
       result.reducedMotion.noInertia &&
       result.reducedMotion.focusedImmediately &&
