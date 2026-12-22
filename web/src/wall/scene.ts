@@ -896,7 +896,8 @@ export function mountWall(
     if (step === 0) return;
     if (gesture !== null) cancelGesture();
     event.preventDefault();
-    setFocusAt(focusIndex + step);
+    const origin = roamActive ? nearestFocusIndex(cards.group.rotation.y) : focusIndex;
+    setFocusAt(origin + step);
   }
 
   function cancelGesture(): void {
@@ -1024,7 +1025,8 @@ export function mountWall(
   function onPointerUp(event: PointerEvent): void {
     const active = gesture;
     if (active?.pointerId !== event.pointerId) return;
-    if (!active.dragging && event.target !== renderer.domElement) {
+    const releaseTarget = document.elementFromPoint(event.clientX, event.clientY);
+    if (!active.dragging && releaseTarget !== renderer.domElement) {
       finishGesture(event.clientX, event.clientY, performance.now(), true);
       return;
     }

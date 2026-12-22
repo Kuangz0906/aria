@@ -1243,7 +1243,10 @@ async function readPlaybarSnapshot(page) {
       focusbarTitle: document.querySelector('.focusbar__title')?.textContent ?? null,
       focusIndex: probe?.focusIndex ?? null,
       focusProbeTitle: probe?.focusTitle ?? null,
+      focusOutlined: probe?.focusOutlined ?? false,
       transitioning: probe?.transitioning ?? false,
+      roamPhase: probe?.roamPhase ?? 'idle',
+      roamTargetIndex: probe?.roamTargetIndex ?? null,
       toggleLabel: toggle?.getAttribute('aria-label') ?? null,
       prevDisabled: prev instanceof HTMLButtonElement ? prev.disabled : null,
       nextDisabled: next instanceof HTMLButtonElement ? next.disabled : null,
@@ -2093,7 +2096,7 @@ async function runPlaybar() {
           wall.roamPhase === 'idle' &&
           wall.transitioning === false &&
           wall.transitionProgress === 1 &&
-          wall.focusOutlined === true &&
+          wall.focusOutlined === false &&
           wall.focusVisible === true
         );
       },
@@ -2114,6 +2117,7 @@ async function runPlaybar() {
       settledAngle: settledRoamProbe.angle,
       settledTargetIndex: settledRoamProbe.roamTargetIndex,
       settledPhase: settledRoamProbe.roamPhase,
+      settledFocusOutlined: settledRoam.focusOutlined,
       settledFocusbarTitle: settledRoam.focusbarTitle,
       playingTitle: laterRoam.title,
       timelineAdvancedMs:
@@ -2126,8 +2130,8 @@ async function runPlaybar() {
       stillPlaying: laterRoam.audio !== null && laterRoam.audio.paused === false,
     };
 
-    // A failed load can be retried with the same track id. That new loading
-    // attempt must focus the track again even after the user roamed elsewhere.
+    // A failed load can be retried with the same track id while its magnetic
+    // settle is still targeting another column.
     const retryTrack = stubTracks[4];
     const retryIndex = 4;
     const requestsBeforeRetry = streamRequests.length;
@@ -2164,15 +2168,17 @@ async function runPlaybar() {
         const wall = globalThis.window.__wallProbe;
         return (
           wall !== undefined &&
-          wall.focusIndex !== failedIndex &&
+          wall.focusIndex === failedIndex &&
+          wall.roamPhase === 'settling' &&
+          wall.roamTargetIndex !== null &&
+          wall.roamTargetIndex !== failedIndex &&
+          wall.focusOutlined === false &&
           wall.transitioning === false &&
-          wall.transitionProgress === 1 &&
-          wall.focusOutlined === true &&
-          wall.focusVisible === true
+          wall.transitionProgress === 1
         );
       },
       retryIndex,
-      { timeout: 6000, polling: 25 },
+      { timeout: 1500, polling: 5 },
     );
     const roamedAfterFailure = await readPlaybarSnapshot(page);
     await page.locator('button[aria-label="播放"]').click();
@@ -2184,8 +2190,11 @@ async function runPlaybar() {
         return (
           wall !== undefined &&
           wall.focusIndex === expectedIndex &&
+          wall.focusOutlined === true &&
           wall.transitioning === false &&
           wall.transitionProgress === 1 &&
+          wall.roamPhase === 'idle' &&
+          wall.roamTargetIndex === null &&
           wall.focusVisible === true &&
           audio instanceof HTMLAudioElement &&
           audio.paused === false &&
@@ -2202,15 +2211,20 @@ async function runPlaybar() {
       trackId: retryTrack.id,
       failedFocusIndex: failedRetry.focusIndex,
       failedToggleLabel: failedRetry.toggleLabel,
-      roamedIndex: roamedAfterFailure.focusIndex,
+      settlingTargetIndex: roamedAfterFailure.roamTargetIndex,
       restoredIndex: retriedAfterRoam.focusIndex,
       restoredTitle: retriedAfterRoam.title,
       requestIds: streamRequests.slice(requestsBeforeRetry).map((entry) => entry.trackId),
       focusRestored:
         failedRetry.focusIndex === retryIndex &&
-        roamedAfterFailure.focusIndex !== retryIndex &&
+        roamedAfterFailure.roamPhase === 'settling' &&
+        roamedAfterFailure.focusOutlined === false &&
+        roamedAfterFailure.roamTargetIndex !== null &&
+        roamedAfterFailure.roamTargetIndex !== retryIndex &&
         retriedAfterRoam.focusIndex === retryIndex &&
-        retriedAfterRoam.focusProbeTitle === retryTrack.name,
+        retriedAfterRoam.focusProbeTitle === retryTrack.name &&
+        retriedAfterRoam.focusOutlined === true &&
+        retriedAfterRoam.roamPhase === 'idle',
       playingAfterRetry:
         retriedAfterRoam.audio !== null &&
         retriedAfterRoam.audio.paused === false &&
@@ -2285,6 +2299,7 @@ async function runPlaybar() {
       result.autoNext[0]?.wrapped === true &&
       result.roamWhilePlaying?.stayedOnRoamFocus === true &&
       result.roamWhilePlaying?.stillPlaying === true &&
+      result.roamWhilePlaying?.settledFocusOutlined === false &&
       result.roamWhilePlaying?.timelineAdvancedMs !== null &&
       result.roamWhilePlaying.timelineAdvancedMs >= 500 &&
       result.retryAfterRoam?.focusRestored === true &&

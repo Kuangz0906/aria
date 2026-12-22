@@ -112,7 +112,7 @@ export function App() {
       const index = visibleTracks.findIndex((track) => track.id === detail.trackId);
       if (index < 0) return;
       syncedPlaybackTrackRef.current = detail.trackId;
-      if (probe.focusIndex !== index) probe.setFocus(index);
+      probe.setFocus(index);
     };
     window.addEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);
     return () => window.removeEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);

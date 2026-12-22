@@ -209,7 +209,9 @@ async function run() {
     interrupt: null,
     keyboardOwnership: null,
     pendingClickCanceledByKey: null,
+    keyboardInterruptsSettle: null,
     overlayReleaseIgnored: null,
+    capturedPointerReleaseIgnored: null,
     wheelHorizontal: null,
     wheelVertical: null,
     pendingClickCanceledByWheel: null,
@@ -714,6 +716,51 @@ async function run() {
         afterPendingKeyRelease.angle === settledHeldKey.angle,
     };
 
+    const beforeArrowInterrupt = await readState(page);
+    await page.mouse.move(960, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) {
+      await page.mouse.move(960 - step * 90, 400);
+      await page.waitForTimeout(12);
+    }
+    await page.mouse.up();
+    await page.waitForFunction(
+      (failedIndex) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall?.roamPhase === 'settling' &&
+          wall.roamTargetIndex !== null &&
+          wall.focusIndex === failedIndex &&
+          Math.floor(wall.roamTargetIndex / 5) !== Math.floor(failedIndex / 5)
+        );
+      },
+      beforeArrowInterrupt.focusIndex,
+      { timeout: 1500, polling: 5 },
+    );
+    const settlingBeforeArrow = await readState(page);
+    await page.keyboard.press('ArrowRight');
+    const arrowDuringSettle = await readState(page);
+    await waitForFocusSettle(page, settlingBeforeArrow.events + 1);
+    const settledAfterArrow = await readState(page);
+    result.keyboardInterruptsSettle = {
+      parkedIndex: settlingBeforeArrow.focusIndex,
+      targetIndex: settlingBeforeArrow.roamTargetIndex,
+      releasedFrom: settlingBeforeArrow.angle,
+      started:
+        arrowDuringSettle.transitioning &&
+        arrowDuringSettle.focusIndex !== settlingBeforeArrow.focusIndex + 1,
+      focusIndex: settledAfterArrow.focusIndex,
+      angle: settledAfterArrow.angle,
+      keptCurrentColumn:
+        Math.floor(settledAfterArrow.focusIndex / 5) !==
+        Math.floor(settlingBeforeArrow.focusIndex / 5),
+      events: settledAfterArrow.events - settlingBeforeArrow.events,
+      settled:
+        settledAfterArrow.transitioning === false &&
+        settledAfterArrow.focusOutlined &&
+        settledAfterArrow.focusVisible,
+    };
+
     // A click that starts on the canvas but stays below the drag threshold
     // must not raycast through an overlay that receives the pointerup.
     const beforeOverlayRelease = await readState(page);
@@ -736,7 +783,6 @@ async function run() {
     await page.mouse.up();
     await page.waitForTimeout(60);
     const afterOverlayRelease = await readState(page);
-    await page.evaluate(() => document.querySelector('#wall-roam-release-overlay')?.remove());
     result.overlayReleaseIgnored = {
       targetIndex: overlayTarget.index,
       releaseHitOverlay: overlayReleaseTarget === 'wall-roam-release-overlay',
@@ -746,6 +792,44 @@ async function run() {
         afterOverlayRelease.focusIndex === beforeOverlayRelease.focusIndex &&
         afterOverlayRelease.angle === beforeOverlayRelease.angle &&
         afterOverlayRelease.transitioning === false,
+    };
+
+    const beforeCapturedRelease = await readState(page);
+    await page.mouse.move(overlayTarget.x - 4, overlayTarget.y);
+    await page.mouse.down();
+    await page.mouse.move(overlayTarget.x, overlayTarget.y);
+    await page.evaluate(
+      ({ x, y }) => {
+        const pointerId = globalThis.window.__roamPointerId;
+        const canvas = document.querySelector('.wall-host canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) throw new Error('wall canvas missing');
+        canvas.dispatchEvent(
+          new PointerEvent('pointerup', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            buttons: 0,
+            clientX: x,
+            clientY: y,
+            isPrimary: true,
+            pointerId,
+            pointerType: 'touch',
+          }),
+        );
+      },
+      overlayTarget,
+    );
+    await page.waitForTimeout(60);
+    const afterCapturedRelease = await readState(page);
+    await page.mouse.up();
+    await page.evaluate(() => document.querySelector('#wall-roam-release-overlay')?.remove());
+    result.capturedPointerReleaseIgnored = {
+      releaseHitOverlay: overlayReleaseTarget === 'wall-roam-release-overlay',
+      releaseAddedNoEvent: afterCapturedRelease.events === beforeCapturedRelease.events,
+      focusUnchanged:
+        afterCapturedRelease.focusIndex === beforeCapturedRelease.focusIndex &&
+        afterCapturedRelease.angle === beforeCapturedRelease.angle &&
+        afterCapturedRelease.transitioning === false,
     };
 
     // Grabbing a wall while a spring is settling freezes it, clears the preview, and resumes cleanly.
@@ -1066,10 +1150,17 @@ async function run() {
       result.pendingClickCanceledByKey.keySettled &&
       result.pendingClickCanceledByKey.releaseAddedNoEvent &&
       result.pendingClickCanceledByKey.releaseKeptFocus &&
+      result.keyboardInterruptsSettle.started &&
+      result.keyboardInterruptsSettle.keptCurrentColumn &&
+      result.keyboardInterruptsSettle.events === 1 &&
+      result.keyboardInterruptsSettle.settled &&
       result.overlayReleaseIgnored.releaseHitOverlay &&
       result.overlayReleaseIgnored.stayedBelowDragThreshold &&
       result.overlayReleaseIgnored.releaseAddedNoEvent &&
       result.overlayReleaseIgnored.focusUnchanged &&
+      result.capturedPointerReleaseIgnored.releaseHitOverlay &&
+      result.capturedPointerReleaseIgnored.releaseAddedNoEvent &&
+      result.capturedPointerReleaseIgnored.focusUnchanged &&
       result.interrupt.wasSettling &&
       result.interrupt.grabbedPhase &&
       result.interrupt.previewCleared &&
