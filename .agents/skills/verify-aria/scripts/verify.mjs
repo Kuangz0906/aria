@@ -23,7 +23,7 @@ const qrScreenshotPath = join(artifactsDir, 'qr-show.png');
 const QR_SHOW_LIMIT_MS = 2000;
 const CREDENTIAL_NOTE = '登录凭证仅保存在你的本机';
 const usage =
-  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar';
+  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar | app --scenario fail-notice';
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ZcAAAAASUVORK5CYII=';
 const IMPORT_FPS_LIMIT = 55;
@@ -41,6 +41,8 @@ const PLAYBAR_TONE_SECONDS = 12;
 const PLAYBAR_TONES_HZ = [330, 392, 440, 494, 523];
 const PLAYBAR_DRAG_RATIOS = [0.55, 0.35, 0.7, 0.25, 0.6];
 const PLAYBAR_TAIL_RATIO = 0.95;
+const FAILURE_NOTICE_LIMIT_MS = 300;
+const failNoticeScreenshotPath = join(artifactsDir, 'fail-notice.png');
 
 async function snapshotDir(dir) {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true });
@@ -626,6 +628,31 @@ function buildStubTracks() {
   }));
 }
 
+function buildFailureTracks() {
+  return Array.from({ length: 6 }, (_, index) => ({
+    id: `qq:fail-${index}`,
+    provider: 'qq',
+    remoteId: `fail-${index}`,
+    name: `失败测试 ${index + 1}`,
+    artists: ['验证歌手'],
+    album: '失败验证',
+    coverUrl: buildStubCoverDataUrl(STUB_TRACK_COLORS[index]),
+    durationMs: 12_000,
+    playable: true,
+    playlistIds: ['qq:pl-fail'],
+    order: index,
+    playlistOrders: { 'qq:pl-fail': index },
+  }));
+}
+
+function isFailureNoise(text, url) {
+  if (url.endsWith('/favicon.ico')) return true;
+  if (text.includes('fake.invalid') || url.includes('fake.invalid')) return true;
+  if (url.includes('/api/cover') && text.includes('502')) return true;
+  if (url.includes('/stream') && text.includes('502')) return true;
+  return false;
+}
+
 function isClickNoise(text, url) {
   if (url.endsWith('/favicon.ico')) return true;
   if (text.includes('fake.invalid') || url.includes('fake.invalid')) return true;
@@ -713,7 +740,7 @@ async function runClickToSound() {
     };
 
     const stubTracks = buildStubTracks();
-    const wavUrls = stubTracks.map((_, index) => buildToneWavDataUrl(300 + index * 30));
+    const wavUrls = stubTracks.map((_, index) => buildToneWavDataUrl(300 + index * 30, 12));
     const streamRequests = [];
     await page.setViewportSize({ width: 1280, height: 1200 });
     await page.route('**/api/library', async (route) => {
@@ -913,21 +940,41 @@ async function runClickToSound() {
 
     const unplayableIndex = CLICK_TO_SOUND_UNPLAYABLE_INDEX;
     const unplayableTrack = stubTracks[unplayableIndex];
+    const autoNextIndex = (unplayableIndex + 1) % stubTracks.length;
+    const autoNextTrack = stubTracks[autoNextIndex];
     const unplayablePoint = await page.evaluate(
       (target) => globalThis.__clickHelpers.findClickPoint(target),
       unplayableIndex,
     );
     if (unplayablePoint === null) throw new Error('unplayable card is not clickable');
+    const unplayablePixel = await page.evaluate(
+      ({ x, y }) => globalThis.__clickHelpers.sampleCanvas(x, y),
+      unplayablePoint,
+    );
+    const requestsBeforeUnplayable = streamRequests.length;
     const unplayableClickAt = Date.now();
     await page.mouse.click(unplayablePoint.x, unplayablePoint.y);
-    const unplayableFocus = await page.evaluate(() => ({
-      index: globalThis.window.__wallProbe?.focusIndex ?? null,
-      title: globalThis.window.__wallProbe?.focusTitle ?? null,
-    }));
     await page.waitForFunction(
-      () => globalThis.document.querySelector('.wall-notice')?.textContent === '该歌曲不可播放',
-      null,
+      (expected) => globalThis.document.querySelector('.wall-notice')?.textContent === expected,
+      `《${unplayableTrack.name}》无法播放，已跳到下一首`,
       { timeout: 3000, polling: 20 },
+    );
+    await page.waitForFunction(
+      (trackId) => {
+        const probe = globalThis.__clickProbe;
+        const state = probe.states[probe.states.length - 1];
+        return probe.events.length >= 1 && state?.status === 'playing' && state.trackId === trackId;
+      },
+      autoNextTrack.id,
+      { timeout: 4000, polling: 20 },
+    );
+    await page.waitForFunction(
+      () => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        return audio instanceof HTMLAudioElement && !audio.paused && audio.currentTime > 0.02;
+      },
+      null,
+      { timeout: 2000, polling: 20 },
     );
     const noticeState = await page.evaluate(() => {
       const element = document.querySelector('.wall-notice');
@@ -940,20 +987,29 @@ async function runClickToSound() {
       };
     });
     await page.waitForTimeout(350);
-    const unplayableAfter = await page.evaluate(() => ({
-      events: globalThis.__clickProbe.events.length,
-      states: globalThis.__clickProbe.states.length,
-      audioElements: document.querySelectorAll('audio[data-mfr-audio]').length,
-    }));
+    const unplayableAfter = await page.evaluate(() => {
+      const probe = globalThis.__clickProbe;
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      const notice = document.querySelector('.wall-notice');
+      return {
+        events: probe.events.length,
+        states: probe.states.length,
+        lastState: probe.states[probe.states.length - 1] ?? null,
+        audioElements: document.querySelectorAll('audio[data-mfr-audio]').length,
+        audio:
+          audio instanceof HTMLAudioElement
+            ? { paused: audio.paused, currentTime: audio.currentTime }
+            : null,
+        noticeStillVisible: notice?.classList.contains('wall-notice--visible') ?? false,
+        focusIndex: globalThis.window.__wallProbe?.focusIndex ?? null,
+        focusTitle: globalThis.window.__wallProbe?.focusTitle ?? null,
+      };
+    });
     const unplayableRequests = streamRequests.filter((entry) => entry.trackId === unplayableTrack.id).length;
-    const unplayableCenter = await page.evaluate(
-      (target) => globalThis.__clickHelpers.cardCenterPoint(target),
-      unplayableIndex,
-    );
-    const unplayablePixel =
-      unplayableCenter === null
-        ? null
-        : await page.evaluate(({ x, y }) => globalThis.__clickHelpers.sampleCanvas(x, y), unplayableCenter);
+    const autoNextRequests = streamRequests.filter((entry) => entry.trackId === autoNextTrack.id).length;
+    const unplayableRequestIds = streamRequests
+      .slice(requestsBeforeUnplayable)
+      .map((entry) => entry.trackId);
     mkdirSync(artifactsDir, { recursive: true });
     await page.screenshot({ path: clickToSoundUnplayablePath });
     await page.waitForFunction(
@@ -970,15 +1026,22 @@ async function runClickToSound() {
     );
     const noticeDismissMs = Date.now() - unplayableClickAt;
     result.unplayable = {
-      focusIndex: unplayableFocus.index,
-      focusTitle: unplayableFocus.title,
-      focusMatched: unplayableFocus.index === unplayableIndex && unplayableFocus.title === unplayableTrack.name,
+      clickedIndex: unplayableIndex,
+      focusIndex: unplayableAfter.focusIndex,
+      focusTitle: unplayableAfter.focusTitle,
+      focusMatched:
+        unplayableAfter.focusIndex === autoNextIndex && unplayableAfter.focusTitle === autoNextTrack.name,
       notice: noticeState,
+      noticeStillVisible: unplayableAfter.noticeStillVisible,
       requests: unplayableRequests,
-      totalRequestsBeforePlayable: streamRequests.length,
+      autoNextRequests,
+      requestsBeforeClick: requestsBeforeUnplayable,
+      newRequestIds: unplayableRequestIds,
       playingEvents: unplayableAfter.events,
       states: unplayableAfter.states,
+      lastState: unplayableAfter.lastState,
       audioElements: unplayableAfter.audioElements,
+      audio: unplayableAfter.audio,
       chroma: unplayablePixel?.chroma ?? null,
       dismissed: true,
       noticeDismissMs,
@@ -1146,16 +1209,25 @@ async function runClickToSound() {
       ) &&
       result.p95Ms !== null &&
       result.p95Ms <= CLICK_TO_SOUND_LIMIT_MS &&
-      result.unplayable.focusIndex === unplayableIndex &&
+      result.unplayable.focusIndex === autoNextIndex &&
       result.unplayable.focusMatched === true &&
-      result.unplayable.notice?.text === '该歌曲不可播放' &&
+      result.unplayable.notice?.text === `《${unplayableTrack.name}》无法播放，已跳到下一首` &&
       result.unplayable.notice.role === 'status' &&
       result.unplayable.notice.live === 'polite' &&
       result.unplayable.notice.visible === true &&
+      result.unplayable.noticeStillVisible === true &&
       result.unplayable.requests === 0 &&
-      result.unplayable.totalRequestsBeforePlayable === 0 &&
-      result.unplayable.playingEvents === 0 &&
-      result.unplayable.audioElements === 0 &&
+      result.unplayable.autoNextRequests === 1 &&
+      result.unplayable.requestsBeforeClick === 0 &&
+      result.unplayable.newRequestIds.length === 1 &&
+      result.unplayable.newRequestIds[0] === autoNextTrack.id &&
+      result.unplayable.playingEvents === 1 &&
+      result.unplayable.states >= 2 &&
+      result.unplayable.lastState?.status === 'playing' &&
+      result.unplayable.lastState?.trackId === autoNextTrack.id &&
+      result.unplayable.audioElements === 1 &&
+      result.unplayable.audio?.paused === false &&
+      result.unplayable.audio?.currentTime > 0.02 &&
       result.unplayable.noticeDismissMs >= 2000 &&
       result.unplayable.noticeDismissMs <= 4000 &&
       unplayableChroma !== null &&
@@ -1177,6 +1249,414 @@ async function runClickToSound() {
     }
   }
   result.evidenceExists = existsSync(clickToSoundScreenshotPath) && existsSync(clickToSoundUnplayablePath);
+  result.ok = result.ok && result.evidenceExists;
+  return result;
+}
+
+async function runFailNotice() {
+  const result = {
+    ok: false,
+    scenario: 'fail-notice',
+    limitMs: FAILURE_NOTICE_LIMIT_MS,
+    single: null,
+    consecutive: null,
+    consoleErrors: [],
+    evidence: 'artifacts/fail-notice.png',
+    evidenceExists: false,
+  };
+  const tracks = buildFailureTracks();
+  const wavUrls = tracks.map((_, index) => buildToneWavDataUrl(280 + index * 35, 12));
+  const requests = [];
+  let failBudget = 0;
+  let session = null;
+
+  const waitForWall = async (page) => {
+    await page.waitForFunction(
+      (expected) =>
+        globalThis.document.querySelector('#server-status')?.textContent?.trim() === expected,
+      CONNECTED_TEXT,
+      { timeout: STATUS_TIMEOUT_MS, polling: 50 },
+    );
+    await page.waitForFunction(
+      () => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.trackCount === 6 &&
+          wall.cardCount >= 6 &&
+          wall.labelCount > 0
+        );
+      },
+      null,
+      { timeout: 20_000, polling: 100 },
+    );
+    await page.waitForTimeout(250);
+  };
+
+  const installProbe = async (page) => {
+    await page.evaluate(() => {
+      const probe = { states: [], failures: [], notices: [], playingCount: 0 };
+      globalThis.window.__failureProbe = probe;
+      window.addEventListener('playback:state', (event) => {
+        const detail = event instanceof CustomEvent ? event.detail : null;
+        if (detail === null || typeof detail !== 'object') return;
+        const entry = {
+          status: typeof detail.status === 'string' ? detail.status : null,
+          trackId: typeof detail.trackId === 'string' ? detail.trackId : null,
+          message: typeof detail.message === 'string' ? detail.message : null,
+          at: performance.now(),
+        };
+        probe.states.push(entry);
+        if (entry.status === 'failed') probe.failures.push(entry);
+      });
+      document.addEventListener(
+        'playing',
+        () => {
+          probe.playingCount += 1;
+        },
+        true,
+      );
+      const notice = document.querySelector('.wall-notice');
+      if (notice instanceof HTMLElement) {
+        let lastVisible = false;
+        let lastText = '';
+        const capture = () => {
+          const visible = notice.classList.contains('wall-notice--visible');
+          const text = (notice.textContent ?? '').trim();
+          if (visible && text !== '' && (!lastVisible || text !== lastText)) {
+            probe.notices.push({ text, visible: true, at: performance.now() });
+          } else if (!visible && lastVisible) {
+            probe.notices.push({ text: '', visible: false, at: performance.now() });
+          }
+          lastVisible = visible;
+          lastText = text;
+        };
+        capture();
+        new MutationObserver(capture).observe(notice, {
+          attributes: true,
+          attributeFilter: ['class'],
+          childList: true,
+          characterData: true,
+          subtree: true,
+        });
+      }
+    });
+  };
+
+  const clickVisibleTrack = async (page) => {
+    const target = await page.evaluate((trackCount) => {
+      const labels = [...document.querySelectorAll('.wall-card-label')];
+      const candidates = [];
+      for (const node of labels) {
+        if (!(node instanceof HTMLElement) || node.style.display === 'none') continue;
+        const index = Number(node.dataset.index);
+        if (!Number.isInteger(index) || index < 0 || index >= trackCount) continue;
+        const transform = globalThis.getComputedStyle(node).transform;
+        if (transform === '' || transform === 'none') continue;
+        let matrix;
+        try {
+          matrix = new DOMMatrix(transform);
+        } catch {
+          continue;
+        }
+        const point = matrix.transformPoint(new DOMPoint(128, 128));
+        if (point.x < 80 || point.x > globalThis.innerWidth - 80) continue;
+        if (point.y < 90 || point.y > globalThis.innerHeight - 220) continue;
+        const hit = document.elementFromPoint(point.x, point.y);
+        if (!(hit instanceof HTMLCanvasElement)) continue;
+        candidates.push({
+          index,
+          x: point.x,
+          y: point.y,
+          title: node.querySelector('.wall-card-label__title')?.textContent ?? '',
+        });
+      }
+      candidates.sort(
+        (a, b) =>
+          Math.hypot(a.x - globalThis.innerWidth / 2, a.y - globalThis.innerHeight / 2) -
+          Math.hypot(b.x - globalThis.innerWidth / 2, b.y - globalThis.innerHeight / 2),
+      );
+      return candidates[0] ?? null;
+    }, tracks.length);
+    if (target === null) throw new Error('no visible track card found');
+    await page.mouse.click(target.x, target.y);
+    return target;
+  };
+
+  const readProbe = (page) =>
+    page.evaluate(() => {
+      const probe = globalThis.window.__failureProbe;
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      const notice = document.querySelector('.wall-notice');
+      return {
+        states: probe?.states ?? [],
+        failures: probe?.failures ?? [],
+        notices: probe?.notices ?? [],
+        playingCount: probe?.playingCount ?? 0,
+        focusIndex: globalThis.window.__wallProbe?.focusIndex ?? null,
+        focusTitle: globalThis.window.__wallProbe?.focusTitle ?? null,
+        noticeText: notice?.textContent?.trim() ?? null,
+        noticeVisible: notice?.classList.contains('wall-notice--visible') ?? false,
+        audio:
+          audio instanceof HTMLAudioElement
+            ? {
+                paused: audio.paused,
+                currentTime: audio.currentTime,
+                src: audio.src === '' ? '' : 'set',
+              }
+            : null,
+      };
+    });
+
+  try {
+    session = await openDev();
+    const { page } = session;
+    page.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const url = message.location()?.url ?? '';
+      if (isFailureNoise(message.text(), url)) return;
+      result.consoleErrors.push(`${message.text()} ${url}`);
+    });
+    page.on('pageerror', (error) => result.consoleErrors.push(error.message));
+
+    const account = {
+      id: 'qq:fail-account',
+      provider: 'qq',
+      nickname: '失败验证',
+      avatarUrl: TINY_PNG,
+      vip: false,
+      status: 'ok',
+      boundAt: 1,
+    };
+    await page.route('**/api/accounts', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ accounts: [account] }),
+      });
+    });
+    await page.route('**/api/library', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ playlists: [], tracks, updatedAt: 1 }),
+      });
+    });
+    await page.route('**/api/tracks/*/stream', async (route) => {
+      const url = new URL(route.request().url());
+      const match = /^\/api\/tracks\/([^/]+)\/stream$/.exec(url.pathname);
+      const trackId = match === null ? null : decodeURIComponent(match[1]);
+      const index = trackId === null ? -1 : tracks.findIndex((track) => track.id === trackId);
+      const shouldFail = failBudget > 0;
+      if (shouldFail) failBudget -= 1;
+      requests.push({ trackId, failed: shouldFail, at: Date.now() });
+      if (index < 0) {
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'trackNotFound' }),
+        });
+        return;
+      }
+      if (shouldFail) {
+        await route.fulfill({
+          status: 502,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { kind: 'network', message: '网络异常' } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          url: wavUrls[index],
+          expiresAt: Date.now() + 300_000,
+          quality: 'high',
+        }),
+      });
+    });
+
+    // One failed request skips to the following track, plays it, and keeps the notice visible.
+    failBudget = 1;
+    await page.reload({ waitUntil: 'commit' });
+    await waitForWall(page);
+    await installProbe(page);
+    const singleTarget = await clickVisibleTrack(page);
+    await page.waitForFunction(
+      () => {
+        const probe = globalThis.window.__failureProbe;
+        const last = probe?.states.at(-1);
+        return probe?.playingCount >= 1 && last?.status === 'playing';
+      },
+      null,
+      { timeout: 5000, polling: 20 },
+    );
+    await page.waitForFunction(
+      () => {
+        const notice = document.querySelector('.wall-notice');
+        return (
+          notice instanceof HTMLElement &&
+          notice.classList.contains('wall-notice--visible') &&
+          (notice.textContent ?? '').includes('已跳到下一首')
+        );
+      },
+      null,
+      { timeout: 2000, polling: 10 },
+    );
+    await page.waitForFunction(
+      () => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        return audio instanceof HTMLAudioElement && !audio.paused && audio.currentTime > 0.02;
+      },
+      null,
+      { timeout: 2000, polling: 20 },
+    );
+    await page.waitForTimeout(220);
+    const singleProbe = await readProbe(page);
+    const singleRequests = requests.slice(0, 2);
+    const singleTitle = tracks[singleTarget.index]?.name ?? '';
+    const singleFailed = singleProbe.failures.find((entry) => entry.trackId === tracks[singleTarget.index]?.id);
+    const singleNotice = singleProbe.notices.find((entry) => entry.text.includes(singleTitle));
+    result.single = {
+      clickedIndex: singleTarget.index,
+      clickedTrackId: tracks[singleTarget.index]?.id ?? null,
+      clickedTitle: singleTitle,
+      requests: singleRequests.map((entry) => ({ trackId: entry.trackId, failed: entry.failed })),
+      playingCount: singleProbe.playingCount,
+      lastState: singleProbe.states.at(-1) ?? null,
+      failedTrack: singleFailed ?? null,
+      notice: singleNotice ?? null,
+      noticeStillVisibleWithPlayback: singleProbe.noticeVisible,
+      noticeText: singleProbe.noticeText,
+      focusIndex: singleProbe.focusIndex,
+      focusTitle: singleProbe.focusTitle,
+      audio: singleProbe.audio,
+      latencyMs:
+        singleFailed !== undefined && singleNotice !== undefined
+          ? Math.round(singleNotice.at - singleFailed.at)
+          : null,
+    };
+
+    // Five consecutive failures stop on the fifth failed track; the sixth is never requested or played.
+    failBudget = 5;
+    const consecutiveFrom = requests.length;
+    await page.reload({ waitUntil: 'commit' });
+    await waitForWall(page);
+    await installProbe(page);
+    const consecutiveTarget = await clickVisibleTrack(page);
+    await page.waitForFunction(
+      () => {
+        const probe = globalThis.window.__failureProbe;
+        const last = probe?.states.at(-1);
+        return probe?.failures.length >= 5 && last?.status === 'failed';
+      },
+      null,
+      { timeout: 8000, polling: 20 },
+    );
+    await page.waitForFunction(
+      () => {
+        const notice = document.querySelector('.wall-notice');
+        return (
+          notice instanceof HTMLElement &&
+          notice.classList.contains('wall-notice--visible') &&
+          (notice.textContent ?? '').includes('检查账号或网络')
+        );
+      },
+      null,
+      { timeout: 2000, polling: 10 },
+    );
+    await page.waitForTimeout(350);
+    const consecutiveProbe = await readProbe(page);
+    const consecutiveRequests = requests.slice(consecutiveFrom);
+    const requestedIds = consecutiveRequests.map((entry) => entry.trackId);
+    const missingTrackIds = tracks
+      .map((track) => track.id)
+      .filter((id) => !requestedIds.includes(id));
+    const lastFailure = consecutiveProbe.failures.at(-1);
+    const limitNotice = [...consecutiveProbe.notices]
+      .reverse()
+      .find((entry) => entry.text.includes('检查账号或网络'));
+    result.consecutive = {
+      clickedIndex: consecutiveTarget.index,
+      clickedTrackId: tracks[consecutiveTarget.index]?.id ?? null,
+      requests: consecutiveRequests.map((entry) => ({ trackId: entry.trackId, failed: entry.failed })),
+      requestIds: requestedIds,
+      uniqueRequestCount: new Set(requestedIds).size,
+      missingTrackIds,
+      playingCount: consecutiveProbe.playingCount,
+      failedCount: consecutiveProbe.failures.length,
+      lastState: consecutiveProbe.states.at(-1) ?? null,
+      lastFailure: lastFailure ?? null,
+      notice: limitNotice ?? null,
+      noticeText: consecutiveProbe.noticeText,
+      focusIndex: consecutiveProbe.focusIndex,
+      focusTitle: consecutiveProbe.focusTitle,
+      audio: consecutiveProbe.audio,
+      latencyMs:
+        lastFailure !== undefined && limitNotice !== undefined
+          ? Math.round(limitNotice.at - lastFailure.at)
+          : null,
+    };
+
+    mkdirSync(artifactsDir, { recursive: true });
+    await page.screenshot({ path: failNoticeScreenshotPath });
+    result.evidenceExists = existsSync(failNoticeScreenshotPath);
+    const single = result.single;
+    const consecutive = result.consecutive;
+    result.ok =
+      single.requests.length === 2 &&
+      single.requests[0]?.failed === true &&
+      single.requests[1]?.failed === false &&
+      single.requests[0]?.trackId !== single.requests[1]?.trackId &&
+      single.playingCount === 1 &&
+      single.lastState?.status === 'playing' &&
+      single.lastState?.trackId === single.requests[1]?.trackId &&
+      single.notice?.visible === true &&
+      single.notice?.text === `《${single.clickedTitle}》无法播放，已跳到下一首` &&
+      single.noticeStillVisibleWithPlayback === true &&
+      single.audio?.paused === false &&
+      single.audio?.currentTime > 0.02 &&
+      single.latencyMs !== null &&
+      single.latencyMs >= 0 &&
+      single.latencyMs <= FAILURE_NOTICE_LIMIT_MS &&
+      consecutive.requests.length === 5 &&
+      consecutive.requests.every((entry) => entry.failed === true) &&
+      consecutive.uniqueRequestCount === 5 &&
+      consecutive.missingTrackIds.length === 1 &&
+      consecutive.playingCount === 0 &&
+      consecutive.failedCount === 5 &&
+      consecutive.lastState?.status === 'failed' &&
+      consecutive.lastState?.trackId === consecutive.requests.at(-1)?.trackId &&
+      consecutive.lastState?.message === '连续 5 首无法播放，请检查账号或网络' &&
+      consecutive.notice?.visible === true &&
+      consecutive.notice?.text === '连续 5 首无法播放，已暂停，请检查账号或网络' &&
+      consecutive.audio?.paused === true &&
+      consecutive.audio?.currentTime === 0 &&
+      consecutive.latencyMs !== null &&
+      consecutive.latencyMs >= 0 &&
+      consecutive.latencyMs <= FAILURE_NOTICE_LIMIT_MS &&
+      result.consoleErrors.length === 0 &&
+      result.evidenceExists;
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : String(error);
+    result.ok = false;
+  } finally {
+    if (session !== null) {
+      await session.browser.close().catch(() => {});
+      session.dev.stop();
+      await rm(session.dataDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  result.evidenceExists = existsSync(failNoticeScreenshotPath);
   result.ok = result.ok && result.evidenceExists;
   return result;
 }
@@ -2040,6 +2520,7 @@ async function main() {
     importing: runImporting,
     'click-to-sound': runClickToSound,
     playbar: runPlaybar,
+    'fail-notice': runFailNotice,
   };
   const runner = scenario === 'boot' ? runners.boot : named === null ? undefined : runners[named];
   if (runner === undefined) {

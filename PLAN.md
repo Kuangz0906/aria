@@ -579,14 +579,15 @@ PRD §12 的完成标志是"新用户能在 3 分钟内完成绑定并听歌"。
 
 #### S45 播放失败处理
 
-- [ ] 依赖：S41。分支 `s45/play-failure`，自 `main`。
-- [ ] 只改：`web/src/playback/failure.ts`、`web/src/ui/notice.ts`
-- [ ] 唯一改动：取流失败或歌曲不可播放时，自动跳到下一首并弹出提示。连续失败 5 首则暂停，提示检查账号或网络。
-- [ ] 可见结果：遇到失效的歌，看到提示并自动跳过。连坏 5 首后停下。
-- [ ] 单元：失败计数策略是纯函数的状态机。先写测试，再实现。
-- [ ] 实机：假适配器注入连续失败，第 6 首不出声并看到提示。注入单首失败，自动跳到下一首。
-- [ ] 性能：指标是出错到提示出现的时间。探针是 `probe app --scenario fail-notice`。基线为空，此前没有这条路径。失败线是大于 300 毫秒。
+- [x] 依赖：S41。分支 `s45/play-failure`，自 `main`。
+- [x] 只改：`web/src/playback/failure.ts`、`web/src/ui/notice.ts`
+- [x] 唯一改动：取流失败或歌曲不可播放时，自动跳到下一首并弹出提示。连续失败 5 首则暂停，提示检查账号或网络。
+- [x] 可见结果：遇到失效的歌，看到提示并自动跳过。连坏 5 首后停下。
+- [x] 单元：失败计数策略是纯函数的状态机。先写测试，再实现。
+- [x] 实机：假适配器注入连续失败，第 6 首不出声并看到提示。注入单首失败，自动跳到下一首。
+- [x] 性能：指标是出错到提示出现的时间。探针是 `probe app --scenario fail-notice`。基线为空，此前没有这条路径。失败线是大于 300 毫秒。
 - pstack：Feature、tdd。
+- 证据（2026-12-22）：分支 `s45/play-failure`，自 `main`（`57d6ebd`）。提交 `da18e32`（纯失败状态机、独立提示 hook、控制器自动跳过与 5 首熔断、App 接线、单测与接口契约）；验证脚本、特性文档、证据图与 `PLAN.md` 证据随后同分支提交。越界文件（不在原“只改”清单）：`web/src/playback/controller.ts`、`web/src/playback/controller.test.ts`、`web/src/App.tsx`、`docs/interfaces/**`、项目验证 skill（`verify.mjs` 的 `fail-notice` 场景与 `click-to-sound` 改写、`features/play-failure.md`、`features/stream-play.md`、`features/playbar-queue.md`、`features/README.md`、`SKILL.md`、`artifacts/fail-notice.png` 及回归截图）。实现：`failure.ts` 纯状态机唯一持有连续失败计数，前 4 次返回 `skip`，第 5 次返回 `stop/limit`，单曲队列首次失败返回 `stop/no-next`；`controller.ts` 统一处理取流失败、媒体 `error`、`play()` 拒绝与本地 `playable=false` 卡，同一尝试只处理一次并在微任务中自动跳下一首，失败提示先发出；`ui/notice.ts` 独立计时 2.5 秒，不因下一首 `loading`/`playing` 清掉提示；第 5 次失败停止底层传输、保留第 5 首为焦点与 `failed` 状态，不请求也不加载第 6 首；成功播放及主动 `play`/`next`/`previous`/失败后重试/`stop` 重置计数。单元：先写 `failure.test.ts` 得到模块缺失的预期失败再实现；`npm run check` 退出 0（Vitest 354 通过 / 10 跳过，Python 82，Node 28），新增 11 个失败处理用例（`failure.test.ts` 4、`controller.test.ts` 7）并改写 4 个既有控制器用例，覆盖取流/媒体/恢复播放拒绝自动跳过、重复 `error` 只推进一次、连续 5 次后第 6 首零请求/零音频、成功与主动操作重置、本地不可播放跳过、单曲不循环、迟到失败忽略。实机：`node .agents/skills/verify-aria/scripts/verify.mjs app --scenario fail-notice` 在真实 Chrome 通过（`ok: true`）：单首 502 后仅请求失败曲与下一首各 1 次，下一首 `playing` 且音频未暂停、`currentTime` 0.237s，提示 `《失败测试 3》无法播放，已跳到下一首` 在播放开始后仍可见，延迟 10ms；连续 5 次 502 时请求恰为 `qq:fail-2/3/4/5/0` 各 1 次、6 首中仅 `qq:fail-1` 未请求，`playingCount: 0`，最终停在 `qq:fail-0` 的 `failed` 状态，音频暂停且 `currentTime: 0`、`src` 为空，提示 `连续 5 首无法播放，已暂停，请检查账号或网络`，延迟 3ms，控制台错误 0；截图 `artifacts/fail-notice.png`。回归：`app --scenario click-to-sound` 通过（10 张可播卡 p95 204ms，置灰卡 0 请求、自动请求并播放下一张 1 次、提示 2527ms 后消失）；`app --scenario playbar` 通过（6 步切歌与循环、拖动 seek p95/max 16ms、自动下一首正常，控制台错误 0）。性能：指标为失败状态到提示可见，失败线 300ms；实测单首 10ms、连续熔断 3ms（页面内 `performance.now()` 从捕获 `playback:state.status === "failed"` 到 MutationObserver 看到 `.wall-notice--visible` 且文本匹配）。偏差：`probe app --scenario fail-notice` 命令行探针未实现，由 `verify.mjs` 页面内计时取数；端口在本仓库固定为 5173/8787，验证前需保证两端口空闲；`?fixture=2000` 不挂播放控制器；S45 无评审门，分支停在 `s45/play-failure`，未合并 `main`。
 
 #### S46 播放模式、音质、预取与过期重取
 
