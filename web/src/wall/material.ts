@@ -64,7 +64,8 @@ vBrightness = focusBrightness(aAngle, uFocusAngle, uFadeDistance, uMinBrightness
 
 export interface FocusOutline {
   mesh: THREE.Mesh;
-  setFocusPose: (pose: WallPose, scale: number) => void;
+  setFocusPose: (pose: WallPose, scale: number, advance?: number, heightOffset?: number) => void;
+  setOpacity: (opacity: number) => void;
   setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
@@ -74,6 +75,9 @@ const OUTLINE_FRONT = 0.09;
 export function createFocusOutline(cardWidth: number, cardHeight: number): FocusOutline {
   const geometry = new THREE.PlaneGeometry(cardWidth * 1.04, cardHeight * 1.04);
   const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uOpacity: { value: 1 },
+    },
     vertexShader: `
       varying vec2 vUv;
       void main() {
@@ -82,15 +86,16 @@ export function createFocusOutline(cardWidth: number, cardHeight: number): Focus
       }
     `,
     fragmentShader: `
+      uniform float uOpacity;
       varying vec2 vUv;
       void main() {
         vec2 edge = min(vUv, 1.0 - vUv);
         float d = min(edge.x, edge.y);
         float line = 1.0 - smoothstep(0.0, 0.018, d);
         float glow = (1.0 - smoothstep(0.0, 0.06, d)) * 0.22;
-        float alpha = min(1.0, line * 0.85 + glow);
+        float alpha = min(1.0, line * 0.85 + glow) * uOpacity;
         if (alpha < 0.01) discard;
-        gl_FragColor = vec4(vec3(0.62, 0.82, 0.78), alpha);
+        gl_FragColor = vec4(vec3(0.70, 0.82, 1.0), alpha);
       }
     `,
     transparent: true,
@@ -104,16 +109,24 @@ export function createFocusOutline(cardWidth: number, cardHeight: number): Focus
 
   return {
     mesh,
-    setFocusPose(pose: WallPose, scale: number): void {
+    setFocusPose(
+      pose: WallPose,
+      scale: number,
+      advance = FOCUS_ADVANCE,
+      heightOffset = 0,
+    ): void {
       const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, pose.rotationY, 0));
-      const depth = FOCUS_ADVANCE + OUTLINE_FRONT;
+      const depth = advance + OUTLINE_FRONT;
       const position = new THREE.Vector3(
         pose.x - Math.sin(pose.angle) * depth,
-        pose.y,
+        pose.y + heightOffset,
         pose.z + Math.cos(pose.angle) * depth,
       );
       mesh.matrix.compose(position, quaternion, new THREE.Vector3(scale, scale, scale));
       mesh.matrixWorldNeedsUpdate = true;
+    },
+    setOpacity(opacity: number): void {
+      material.uniforms.uOpacity.value = Math.min(1, Math.max(0, opacity));
     },
     setVisible(visible: boolean): void {
       mesh.visible = visible;
