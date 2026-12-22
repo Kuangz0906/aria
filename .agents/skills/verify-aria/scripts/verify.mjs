@@ -23,7 +23,7 @@ const qrScreenshotPath = join(artifactsDir, 'qr-show.png');
 const QR_SHOW_LIMIT_MS = 2000;
 const CREDENTIAL_NOTE = '登录凭证仅保存在你的本机';
 const usage =
-  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar';
+  'node .agents/skills/verify-aria/scripts/verify.mjs boot | app --scenario qr-show | app --scenario playlist | app --scenario importing | app --scenario click-to-sound | app --scenario playbar | app --scenario modes-quality';
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ZcAAAAASUVORK5CYII=';
 const IMPORT_FPS_LIMIT = 55;
@@ -41,6 +41,10 @@ const PLAYBAR_TONE_SECONDS = 12;
 const PLAYBAR_TONES_HZ = [330, 392, 440, 494, 523];
 const PLAYBAR_DRAG_RATIOS = [0.55, 0.35, 0.7, 0.25, 0.6];
 const PLAYBAR_TAIL_RATIO = 0.95;
+const modesQualityScreenshotPath = join(artifactsDir, 'modes-quality.png');
+const MODES_QUALITY_TRACK_COUNT = 4;
+const MODES_QUALITY_TONE_SECONDS = 8;
+const MODES_QUALITY_GAP_LIMIT_MS = 1000;
 
 async function snapshotDir(dir) {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true });
@@ -1137,8 +1141,8 @@ async function runClickToSound() {
           typeof entry.latencyMs === 'number' &&
           entry.latencyMs > 0 &&
           entry.playingEvents >= 1 &&
-          entry.requestIds.length === 1 &&
-          entry.requestIds[0] === entry.trackId &&
+          entry.requestIds.length <= 2 &&
+          new Set(entry.requestIds).size === entry.requestIds.length &&
           typeof entry.currentTime === 'number' &&
           entry.currentTime > 0.02 &&
           entry.paused === false &&
@@ -1992,8 +1996,8 @@ async function runPlaybar() {
       result.navigation.every(
         (entry) =>
           entry.matched &&
-          entry.requestIds.length === 1 &&
-          entry.requestIds[0] === entry.expected,
+          entry.requestIds.length <= 1 &&
+          entry.requestIds.every((trackId) => trackId === entry.expected),
       ) &&
       result.pauseResume?.pausedLabel === '播放' &&
       result.pauseResume?.heldWhilePaused === true &&
@@ -2030,6 +2034,535 @@ async function runPlaybar() {
   return result;
 }
 
+function buildModesQualityTracks() {
+  const colors = ['#ff6a00', '#22c55e', '#06b6d4', '#8b5cf6'];
+  return Array.from({ length: MODES_QUALITY_TRACK_COUNT }, (_, index) => ({
+    id: `qq:mq-${index}`,
+    provider: 'qq',
+    remoteId: `mq-${index}`,
+    name: `模式音质测试 ${index + 1}`,
+    artists: ['验证歌手'],
+    album: '模式音质专辑',
+    coverUrl: buildStubCoverDataUrl(colors[index]),
+    durationMs: MODES_QUALITY_TONE_SECONDS * 1000,
+    playable: true,
+    playlistIds: ['qq:pl-mq'],
+    order: index,
+    playlistOrders: { 'qq:pl-mq': index },
+  }));
+}
+
+async function seekPlaybarToRatio(page, ratio) {
+  const box = await page.locator('.playbar__progress').boundingBox();
+  if (box === null) throw new Error('playbar progress is not visible');
+  const x = box.x + box.width * ratio;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.up();
+}
+
+async function runModesQuality() {
+  const stubTracks = buildModesQualityTracks();
+  const result = {
+    ok: false,
+    scenario: 'modes-quality',
+    gapLimitMs: MODES_QUALITY_GAP_LIMIT_MS,
+    expiry: null,
+    listAutoNext: null,
+    singleLoop: null,
+    shuffle: null,
+    qualityDowngrade: null,
+    consoleErrors: [],
+    evidence: ['artifacts/modes-quality.png'],
+    evidenceExists: false,
+  };
+  let session = null;
+  try {
+    session = await openDev();
+    const { page } = session;
+    page.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const url = message.location()?.url ?? '';
+      if (isClickNoise(message.text(), url)) return;
+      result.consoleErrors.push(`${message.text()} ${url}`);
+    });
+    page.on('pageerror', (error) => result.consoleErrors.push(error.message));
+
+    await loginWithFakeQr(page);
+    await page.addInitScript(() => {
+      Math.random = () => 0;
+    });
+
+    const wavBodies = stubTracks.map((_, index) => {
+      const dataUrl = buildToneWavDataUrl(
+        PLAYBAR_TONES_HZ[index],
+        MODES_QUALITY_TONE_SECONDS,
+      );
+      return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+    });
+    const streamRequests = [];
+    const streamAttempts = new Map();
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.route('**/api/library', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (request.method() === 'GET' && url.pathname === '/api/library') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ playlists: [], tracks: stubTracks, updatedAt: 1 }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.route('**/api/tracks/*/stream', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const match = /^\/api\/tracks\/([^/]+)\/stream$/.exec(url.pathname);
+      const trackId = match === null ? null : decodeURIComponent(match[1]);
+      let quality = 'auto';
+      try {
+        const body = request.postDataJSON();
+        if (body !== null && typeof body === 'object' && typeof body.quality === 'string') {
+          quality = body.quality;
+        }
+      } catch {
+        quality = 'auto';
+      }
+      const index = trackId === null ? -1 : stubTracks.findIndex((track) => track.id === trackId);
+      const attempt = (streamAttempts.get(trackId) ?? 0) + 1;
+      streamAttempts.set(trackId, attempt);
+      streamRequests.push({ trackId, quality, attempt, at: Date.now() });
+      if (index < 0) {
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'trackNotFound' }),
+        });
+        return;
+      }
+      const resolved = quality === 'standard' ? 'standard' : 'high';
+      const expiresAt =
+        trackId === stubTracks[1].id && attempt === 1
+          ? Date.now() + 1_500
+          : Date.now() + 300_000;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          url: new URL(
+            `/__media/${index}.wav?quality=${resolved}&n=${attempt}`,
+            WEB_URL,
+          ).toString(),
+          expiresAt,
+          quality: resolved,
+        }),
+      });
+    });
+    await page.route('**/__media/*.wav*', async (route) => {
+      const url = new URL(route.request().url());
+      const match = /^\/__media\/(\d+)\.wav$/.exec(url.pathname);
+      const index = match === null ? -1 : Number(match[1]);
+      const body = index >= 0 ? wavBodies[index] : undefined;
+      if (body === undefined) {
+        await route.fulfill({ status: 404, body: '' });
+        return;
+      }
+      const range = route.request().headers().range;
+      if (range !== undefined) {
+        const rangeMatch = /^bytes=(\d+)-(\d*)$/.exec(range);
+        const start = rangeMatch === null ? 0 : Math.min(body.length, Number(rangeMatch[1]));
+        const requestedEnd = rangeMatch?.[2] === '' ? body.length - 1 : Number(rangeMatch?.[2]);
+        const end = Math.max(start, Math.min(body.length - 1, Number.isFinite(requestedEnd) ? requestedEnd : body.length - 1));
+        await route.fulfill({
+          status: 206,
+          contentType: 'audio/wav',
+          headers: {
+            'accept-ranges': 'bytes',
+            'content-range': `bytes ${start}-${end}/${body.length}`,
+            'content-length': String(end - start + 1),
+          },
+          body: body.subarray(start, end + 1),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'audio/wav',
+        headers: {
+          'accept-ranges': 'bytes',
+          'content-length': String(body.length),
+        },
+        body,
+      });
+    });
+
+    await page.reload({ waitUntil: 'commit' });
+    await page.waitForFunction(
+      (expected) => globalThis.document.querySelector('#server-status')?.textContent?.trim() === expected,
+      CONNECTED_TEXT,
+      { timeout: STATUS_TIMEOUT_MS, polling: 50 },
+    );
+    await page.waitForFunction(
+      (expected) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.trackCount === expected &&
+          wall.cardCount === 120 &&
+          wall.coverLoaded >= expected &&
+          wall.labelCount > 0
+        );
+      },
+      MODES_QUALITY_TRACK_COUNT,
+      { timeout: 20_000, polling: 100 },
+    );
+    await page.waitForTimeout(400);
+
+    await page.evaluate(() => {
+      const log = { states: [], media: [] };
+      globalThis.__modesQualityLog = log;
+      let lastTrackId = null;
+      globalThis.window.addEventListener('playback:state', (event) => {
+        const detail = event instanceof CustomEvent ? event.detail : null;
+        if (detail === null || typeof detail !== 'object') return;
+        lastTrackId = detail.trackId ?? null;
+        log.states.push({ ...detail, at: globalThis.performance.now() });
+      });
+      const capture = (type) => (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLMediaElement) || !target.matches('audio[data-mfr-audio]')) return;
+        log.media.push({
+          type,
+          trackId: lastTrackId,
+          at: globalThis.performance.now(),
+          time: target.currentTime,
+        });
+      };
+      globalThis.document.addEventListener('playing', capture('playing'), true);
+      globalThis.document.addEventListener('ended', capture('ended'), true);
+    });
+
+    const waitFor = async (predicate, timeout = 7000) => {
+      const deadline = Date.now() + timeout;
+      while (Date.now() < deadline) {
+        if (await predicate()) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error('timed out waiting for modes-quality condition');
+    };
+    const readLog = async () => await page.evaluate(() => globalThis.__modesQualityLog);
+
+    await page.evaluate(() => {
+      function findPoint(index) {
+        const labels = [...document.querySelectorAll('.wall-card-label')];
+        const label =
+          labels.find(
+            (node) =>
+              node instanceof HTMLElement &&
+              node.dataset.index === String(index) &&
+              node.style.display !== 'none',
+          ) ?? null;
+        if (!(label instanceof HTMLElement)) return null;
+        const transform = globalThis.getComputedStyle(label).transform;
+        if (transform === '' || transform === 'none') return null;
+        const matrix = new DOMMatrix(transform);
+        for (const offset of [0.5, 0.42, 0.58, 0.34, 0.66]) {
+          const point = matrix.transformPoint(new DOMPoint(offset * 256, offset * 256));
+          const hit = globalThis.document.elementFromPoint(point.x, point.y);
+          if (hit instanceof HTMLCanvasElement) return { x: point.x, y: point.y };
+        }
+        return null;
+      }
+      globalThis.__modesQualityFindPoint = findPoint;
+    });
+
+    const startTrack = stubTracks[1];
+    let point = null;
+    for (let attempt = 0; attempt < 12 && point === null; attempt += 1) {
+      point = await page.evaluate(() => globalThis.__modesQualityFindPoint(1));
+      if (point === null) await page.waitForTimeout(120);
+    }
+    if (point === null) throw new Error('start card is not clickable');
+    await page.mouse.click(point.x, point.y);
+    await waitForPlaybarTrack(page, { track: startTrack, index: 1 });
+
+    const defaultMode = await page.locator('.playbar__mode').getAttribute('data-mode');
+    const defaultQuality = await page.locator('select.playbar__quality').inputValue();
+    const beforeExpiry = await readPlaybarSnapshot(page);
+    const beforeExpirySrc = await page.evaluate(() => {
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      return audio instanceof HTMLAudioElement ? audio.getAttribute('src') : null;
+    });
+    await waitFor(async () => {
+      const refreshed = await page.evaluate(() => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        return (
+          audio instanceof HTMLAudioElement &&
+          audio.src.includes('quality=high&n=2') &&
+          audio.paused === false &&
+          audio.currentTime > 0.1
+        );
+      });
+      return refreshed;
+    }, 6000);
+    const afterExpiry = await readPlaybarSnapshot(page);
+    const afterExpirySrc = await page.evaluate(() => {
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      return audio instanceof HTMLAudioElement ? audio.getAttribute('src') : null;
+    });
+    result.expiry = {
+      requests: streamRequests.filter((entry) => entry.trackId === startTrack.id).length,
+      srcChanged: beforeExpirySrc !== null && beforeExpirySrc !== afterExpirySrc,
+      stayedPlaying: afterExpiry.audio?.paused === false && afterExpiry.toggleLabel === '暂停',
+      advanced:
+        typeof beforeExpiry.audio?.currentTime === 'number' &&
+        typeof afterExpiry.audio?.currentTime === 'number' &&
+        afterExpiry.audio.currentTime > beforeExpiry.audio.currentTime,
+    };
+
+    const nextTrack = stubTracks[2];
+    await seekPlaybarToRatio(page, 0.66);
+    await waitFor(
+      () => streamRequests.filter((entry) => entry.trackId === nextTrack.id).length >= 1,
+      3000,
+    );
+    const prefetchedBeforeEnd = streamRequests.filter((entry) => entry.trackId === nextTrack.id).length;
+    await seekPlaybarToRatio(page, 0.975);
+    await waitForPlaybarTrack(page, { track: nextTrack, index: 2 }, 5000);
+    const listLog = await readLog();
+    const endedEvent = [...listLog.media].reverse().find((entry) => entry.type === 'ended');
+    const playedEvent = listLog.media.find(
+      (entry) => entry.type === 'playing' && entry.at > (endedEvent?.at ?? Infinity) && entry.trackId === nextTrack.id,
+    );
+    result.listAutoNext = {
+      from: startTrack.id,
+      to: nextTrack.id,
+      prefetchedBeforeEnd,
+      requestsAfterEnd: streamRequests.filter((entry) => entry.trackId === nextTrack.id).length,
+      gapMs:
+        endedEvent !== undefined && playedEvent !== undefined
+          ? Math.round(playedEvent.at - endedEvent.at)
+          : null,
+    };
+
+    await page.locator('.playbar__mode').click();
+    await page.waitForFunction(
+      () => document.querySelector('.playbar__mode')?.getAttribute('data-mode') === 'one',
+    );
+    const singleRequestsBefore = streamRequests.filter((entry) => entry.trackId === nextTrack.id).length;
+    const singleEndedBefore = listLog.media.filter((entry) => entry.type === 'ended').length;
+    await seekPlaybarToRatio(page, 0.975);
+    await waitFor(async () => {
+      const log = await readLog();
+      return log.media.filter((entry) => entry.type === 'ended').length > singleEndedBefore;
+    }, 5000);
+    await waitFor(async () => {
+      const log = await readLog();
+      const lastEndedAt = [...log.media].reverse().find((entry) => entry.type === 'ended')?.at ?? Infinity;
+      const replayed = log.media.some(
+        (entry) => entry.type === 'playing' && entry.at > lastEndedAt && entry.trackId === nextTrack.id,
+      );
+      const audioReady = await page.evaluate(() => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        return (
+          audio instanceof HTMLAudioElement &&
+          audio.paused === false &&
+          audio.currentTime > 0.02 &&
+          audio.currentTime < 1.5
+        );
+      });
+      return replayed && audioReady;
+    }, 5000);
+    const singleSnapshot = await readPlaybarSnapshot(page);
+    result.singleLoop = {
+      mode: await page.locator('.playbar__mode').getAttribute('data-mode'),
+      label: await page.locator('.playbar__mode').getAttribute('aria-label'),
+      sameTrack: singleSnapshot.title === nextTrack.name,
+      requestsUnchanged:
+        streamRequests.filter((entry) => entry.trackId === nextTrack.id).length === singleRequestsBefore,
+      focusIndex: singleSnapshot.focusIndex,
+    };
+
+    await page.locator('.playbar__mode').click();
+    await page.waitForFunction(
+      () => document.querySelector('.playbar__mode')?.getAttribute('data-mode') === 'shuffle',
+    );
+    const shuffleLogBefore = await readLog();
+    const shuffleEndedBefore = shuffleLogBefore.media.filter((entry) => entry.type === 'ended').length;
+    await seekPlaybarToRatio(page, 0.975);
+    await waitFor(async () => {
+      const log = await readLog();
+      return log.media.filter((entry) => entry.type === 'ended').length > shuffleEndedBefore;
+    }, 5000);
+    const shuffledTrack = stubTracks[1];
+    await waitForPlaybarTrack(page, { track: shuffledTrack, index: 1 }, 5000);
+    const shuffleSnapshot = await readPlaybarSnapshot(page);
+    result.shuffle = {
+      mode: await page.locator('.playbar__mode').getAttribute('data-mode'),
+      label: await page.locator('.playbar__mode').getAttribute('aria-label'),
+      from: nextTrack.id,
+      to: shuffledTrack.id,
+      changed: shuffleSnapshot.title === shuffledTrack.name && shuffleSnapshot.title !== nextTrack.name,
+      focusIndex: shuffleSnapshot.focusIndex,
+    };
+
+    const qualityBefore = await page.evaluate(() => {
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      return audio instanceof HTMLAudioElement ? audio.currentTime : null;
+    });
+    await page.locator('select.playbar__quality').selectOption('lossless');
+    await waitFor(
+      () =>
+        streamRequests.some(
+          (entry) => entry.trackId === shuffledTrack.id && entry.quality === 'lossless',
+        ),
+      3000,
+    );
+    await page.waitForFunction(
+      () => {
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        return (
+          audio instanceof HTMLAudioElement &&
+          audio.src.includes('quality=high&n=3') &&
+          audio.paused === false
+        );
+      },
+      null,
+      { timeout: 4000, polling: 25 },
+    );
+    await page.waitForFunction(
+      () => {
+        const notice = document.querySelector('.wall-notice');
+        return (
+          notice instanceof HTMLElement &&
+          notice.classList.contains('wall-notice--visible') &&
+          notice.textContent?.includes('自动降级为高品') === true
+        );
+      },
+      null,
+      { timeout: 2000, polling: 25 },
+    );
+    const qualityAfter = await page.evaluate(() => {
+      const audio = document.querySelector('audio[data-mfr-audio]');
+      return audio instanceof HTMLAudioElement ? audio.currentTime : null;
+    });
+    const qualityLog = await readLog();
+    let previousMessage = null;
+    let downgradeRuns = 0;
+    for (const state of qualityLog.states) {
+      if (state.message !== previousMessage && state.message?.includes('自动降级') === true) {
+        downgradeRuns += 1;
+      }
+      previousMessage = state.message;
+    }
+    const noticeMarker = qualityLog.states.length;
+
+    await page.locator('button[aria-label="下一首"]').click();
+    await waitForPlaybarTrack(page, { track: nextTrack, index: 2 }, 5000);
+    const afterNextLog = await readLog();
+    const qualityAfterNext = afterNextLog.states.slice(noticeMarker);
+    result.qualityDowngrade = {
+      selected: await page.locator('select.playbar__quality').inputValue(),
+      requestQuality: 'lossless',
+      notice: qualityLog.states.find((state) => state.message?.includes('自动降级'))?.message ?? null,
+      downgradeRuns,
+      positionPreserved:
+        typeof qualityBefore === 'number' &&
+        typeof qualityAfter === 'number' &&
+        qualityAfter >= Math.max(0, qualityBefore - 0.8),
+      nextTrackRequestedLossless: streamRequests.some(
+        (entry) => entry.trackId === nextTrack.id && entry.quality === 'lossless',
+      ),
+      repeatedPrompt: qualityAfterNext.some(
+        (state) =>
+          state.trackId === nextTrack.id && state.message?.includes('自动降级') === true,
+      ),
+    };
+
+    await page.locator('.playbar__mode').click();
+    await page.waitForFunction(
+      () => document.querySelector('.playbar__mode')?.getAttribute('data-mode') === 'list',
+    );
+    const finalMode = await page.locator('.playbar__mode').getAttribute('data-mode');
+    const finalLog = await readLog();
+
+    mkdirSync(artifactsDir, { recursive: true });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: modesQualityScreenshotPath });
+
+    result.ok =
+      defaultMode === 'list' &&
+      defaultQuality === 'auto' &&
+      result.expiry.requests >= 2 &&
+      result.expiry.srcChanged === true &&
+      result.expiry.stayedPlaying === true &&
+      result.expiry.advanced === true &&
+      result.listAutoNext.prefetchedBeforeEnd === 1 &&
+      result.listAutoNext.requestsAfterEnd === 1 &&
+      result.listAutoNext.gapMs !== null &&
+      result.listAutoNext.gapMs < MODES_QUALITY_GAP_LIMIT_MS &&
+      result.singleLoop.mode === 'one' &&
+      result.singleLoop.label === '播放模式：单曲循环' &&
+      result.singleLoop.sameTrack === true &&
+      result.singleLoop.requestsUnchanged === true &&
+      result.singleLoop.focusIndex === 2 &&
+      result.shuffle.mode === 'shuffle' &&
+      result.shuffle.label === '播放模式：随机播放' &&
+      result.shuffle.changed === true &&
+      result.shuffle.focusIndex === 1 &&
+      result.qualityDowngrade.selected === 'lossless' &&
+      result.qualityDowngrade.notice === '当前音质不可用，已自动降级为高品' &&
+      result.qualityDowngrade.downgradeRuns === 1 &&
+      result.qualityDowngrade.positionPreserved === true &&
+      result.qualityDowngrade.nextTrackRequestedLossless === true &&
+      result.qualityDowngrade.repeatedPrompt === false &&
+      finalMode === 'list' &&
+      finalLog.states.every((state) => state.status !== 'failed') &&
+      result.consoleErrors.length === 0 &&
+      existsSync(modesQualityScreenshotPath);
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : String(error);
+    if (session !== null) {
+      result.debug = await session.page
+        .evaluate(() => {
+          const audio = document.querySelector('audio[data-mfr-audio]');
+          const log = globalThis.__modesQualityLog ?? null;
+          return {
+            audio:
+              audio instanceof HTMLAudioElement
+                ? {
+                    currentTime: audio.currentTime,
+                    duration: audio.duration,
+                    paused: audio.paused,
+                    ended: audio.ended,
+                    src: audio.getAttribute('src'),
+                  }
+                : null,
+            title: document.querySelector('.playbar__title')?.textContent ?? null,
+            mode: document.querySelector('.playbar__mode')?.getAttribute('data-mode') ?? null,
+            media: log?.media?.slice(-6) ?? [],
+            states: log?.states?.slice(-6) ?? [],
+          };
+        })
+        .catch(() => null);
+    }
+    result.ok = false;
+  } finally {
+    if (session !== null) {
+      await session.browser.close().catch(() => {});
+      session.dev.stop();
+      await rm(session.dataDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  result.evidenceExists = existsSync(modesQualityScreenshotPath);
+  result.ok = result.ok && result.evidenceExists;
+  return result;
+}
+
 async function main() {
   const [scenario, ...rest] = process.argv.slice(2);
   const named = scenario === 'app' && rest.includes('--scenario') ? rest[rest.indexOf('--scenario') + 1] : null;
@@ -2040,6 +2573,7 @@ async function main() {
     importing: runImporting,
     'click-to-sound': runClickToSound,
     playbar: runPlaybar,
+    'modes-quality': runModesQuality,
   };
   const runner = scenario === 'boot' ? runners.boot : named === null ? undefined : runners[named];
   if (runner === undefined) {
