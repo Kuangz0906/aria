@@ -2093,9 +2093,11 @@ async function runFocusAnimation() {
     completedSwitches: 0,
     maxDurationMs: null,
     visibilityFailures: 0,
+    outlineFailures: 0,
     sampledFrames: 0,
     fps: null,
     sheetFrames: 0,
+    jump: null,
     interruption: null,
     reducedMotion: null,
     consoleErrors: [],
@@ -2132,6 +2134,54 @@ async function runFocusAnimation() {
         focusVisible: wall?.focusVisible ?? false,
       };
     });
+
+    result.jump = await page.evaluate(async () => {
+      const wall = globalThis.window.__wallProbe;
+      if (wall === undefined) throw new Error('wall probe missing');
+      const from = wall.focusIndex;
+      const fromAngle = wall.focusAngle;
+      const target = 2 + Math.floor(wall.trackCount / 2);
+      wall.setFocus(target);
+      let frames = 0;
+      let visibilityFailures = 0;
+      let outlineFailures = 0;
+      const frameTimes = [];
+      const startedAt = performance.now();
+      await new Promise((resolve) => {
+        const tick = (now) => {
+          if (wall.transitioning) {
+            frames += 1;
+            frameTimes.push(now);
+            if (!wall.focusVisible) visibilityFailures += 1;
+            if (!wall.focusOutlined) outlineFailures += 1;
+          }
+          if (!wall.transitioning || now - startedAt > 1500) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      const elapsed =
+        frameTimes.length > 1 ? frameTimes[frameTimes.length - 1] - frameTimes[0] : 0;
+      const rawJump = Math.abs(wall.focusAngle - fromAngle) % (Math.PI * 2);
+      return {
+        from,
+        target,
+        angularJumpDegrees: Math.round(
+          (Math.min(rawJump, Math.PI * 2 - rawJump) * 180) / Math.PI,
+        ),
+        frames,
+        fps: elapsed > 0 ? Math.round((((frameTimes.length - 1) * 1000) / elapsed) * 10) / 10 : 0,
+        visibilityFailures,
+        outlineFailures,
+        durationMs: wall.transitionMs,
+        transitioning: wall.transitioning,
+        focusVisible: wall.focusVisible,
+      };
+    });
+    await page.waitForTimeout(1200);
 
     const sequential = await page.evaluate(async () => {
       const wall = globalThis.window.__wallProbe;
@@ -2176,6 +2226,7 @@ async function runFocusAnimation() {
       const switches = [];
       const frameTimes = [];
       let visibilityFailures = 0;
+      let outlineFailures = 0;
       for (let index = 0; index < 20; index += 1) {
         const from = wall.focusIndex;
         const target = Math.min(from + 1, wall.trackCount - 1);
@@ -2192,6 +2243,7 @@ async function runFocusAnimation() {
               frameTimes.push(now);
               minimumProgress = Math.min(minimumProgress, wall.transitionProgress);
               if (!wall.focusVisible) visibilityFailures += 1;
+              if (!wall.focusOutlined) outlineFailures += 1;
               if (index === 0) {
                 const thresholds = [0.2, 0.4, 0.6, 0.8, 1];
                 while (
@@ -2242,6 +2294,7 @@ async function runFocusAnimation() {
       return {
         switches,
         visibilityFailures,
+        outlineFailures,
         sampledFrames: frameTimes.length,
         fps: elapsed > 0 ? ((frameTimes.length - 1) * 1000) / elapsed : 0,
         sheetFrames,
@@ -2259,6 +2312,7 @@ async function runFocusAnimation() {
         ? null
         : Math.max(...sequentialSummary.switches.map((entry) => entry.durationMs ?? Number.POSITIVE_INFINITY));
     result.visibilityFailures = sequentialSummary.visibilityFailures;
+    result.outlineFailures = sequentialSummary.outlineFailures;
     result.sampledFrames = sequentialSummary.sampledFrames;
     result.fps = Math.round(sequentialSummary.fps * 10) / 10;
     result.sheetFrames = sequentialSummary.sheetFrames;
@@ -2267,6 +2321,7 @@ async function runFocusAnimation() {
       const wall = globalThis.window.__wallProbe;
       let frames = 0;
       let visibilityFailures = 0;
+      let outlineFailures = 0;
       let progressRestarts = 0;
       let previousProgress = 1;
       let sawTransition = false;
@@ -2277,6 +2332,7 @@ async function runFocusAnimation() {
             sawTransition = true;
             frames += 1;
             if (!wall.focusVisible) visibilityFailures += 1;
+            if (!wall.focusOutlined) outlineFailures += 1;
             if (wall.transitionProgress + 0.02 < previousProgress) progressRestarts += 1;
             previousProgress = wall.transitionProgress;
           }
@@ -2289,8 +2345,9 @@ async function runFocusAnimation() {
         requestAnimationFrame(tick);
       });
       const from = wall.focusIndex;
+      const span = Math.floor(wall.trackCount / 2);
       for (let index = 0; index < 5; index += 1) {
-        wall.setFocus(Math.min(wall.focusIndex + 1, wall.trackCount - 1));
+        wall.setFocus((wall.focusIndex + span) % wall.trackCount);
         if (index < 4) await new Promise((resolve) => setTimeout(resolve, 120));
       }
       injecting = false;
@@ -2302,6 +2359,7 @@ async function runFocusAnimation() {
         frames,
         progressRestarts,
         visibilityFailures,
+        outlineFailures,
         durationMs: wall.transitionMs,
         transitioning: wall.transitioning,
         focusVisible: wall.focusVisible,
@@ -2349,13 +2407,24 @@ async function runFocusAnimation() {
       result.maxDurationMs !== null &&
       result.maxDurationMs <= FOCUS_ANIMATION_LIMIT_MS &&
       result.visibilityFailures === 0 &&
+      result.outlineFailures === 0 &&
       result.sampledFrames > 0 &&
       result.fps !== null &&
       result.fps >= FOCUS_ANIMATION_FPS_LIMIT &&
       result.sheetFrames === 6 &&
+      result.jump?.target !== result.jump?.from &&
+      result.jump?.angularJumpDegrees === 180 &&
+      result.jump?.frames > 0 &&
+      result.jump?.fps >= FOCUS_ANIMATION_FPS_LIMIT &&
+      result.jump?.visibilityFailures === 0 &&
+      result.jump?.outlineFailures === 0 &&
+      result.jump?.durationMs <= FOCUS_ANIMATION_LIMIT_MS &&
+      result.jump?.transitioning === false &&
+      result.jump?.focusVisible === true &&
       result.interruption?.switches === 5 &&
       result.interruption?.progressRestarts >= 3 &&
       result.interruption?.visibilityFailures === 0 &&
+      result.interruption?.outlineFailures === 0 &&
       result.interruption?.durationMs <= FOCUS_ANIMATION_LIMIT_MS &&
       result.interruption?.transitioning === false &&
       result.interruption?.focusVisible === true &&

@@ -4,11 +4,12 @@ import type { WallLayout, WallPose, WallTrack } from './layout.ts';
 import { viewAngleFromRotation, wrapAngle } from './load-queue.ts';
 import { COVER_DEPTH } from './cards.ts';
 import {
+  alignFocusPose,
   focusAdvanceAt,
   focusHeightOffsetAt,
   focusScaleAt,
 } from './transition.ts';
-import type { FocusWeights } from './transition.ts';
+import type { FocusAlignments, FocusWeights } from './transition.ts';
 
 const MAX_LABELS = 80;
 const LABEL_SIZE = 256;
@@ -29,6 +30,7 @@ export interface WallLabelFrame {
   focusIndex: number;
   focusWeights?: FocusWeights;
   focusAngle?: number;
+  focusAlignments?: FocusAlignments;
 }
 
 export interface WallLabels {
@@ -185,7 +187,15 @@ export function createWallLabels(container: HTMLElement): WallLabels {
 
   function update(frame: WallLabelFrame): number {
     if (disposed) return 0;
-    const { layout, camera, rotationY, focusIndex, focusWeights, focusAngle: requestedFocusAngle } = frame;
+    const {
+      layout,
+      camera,
+      rotationY,
+      focusIndex,
+      focusWeights,
+      focusAngle: requestedFocusAngle,
+      focusAlignments,
+    } = frame;
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     if (width <= 0 || height <= 0) return 0;
@@ -201,6 +211,13 @@ export function createWallLabels(container: HTMLElement): WallLabels {
           ? 1
           : 0
         : Math.max(0, focusWeights.get(index) ?? 0);
+    const alignedPoseFor = (pose: WallPose): WallPose =>
+      alignFocusPose(
+        pose,
+        layout.radius,
+        rotationY,
+        focusAlignments?.get(pose.index) ?? 0,
+      );
     let anchorIndex: number | null = null;
     let anchorWeight = 0;
     if (focusWeights === undefined) {
@@ -218,12 +235,18 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         anchorWeight = weightFor(focusIndex);
       }
     }
-    const focusPose = layout.poses[anchorIndex];
+    const focusSource = anchorIndex === null ? undefined : layout.poses[anchorIndex];
+    const focusPose = focusSource === undefined ? undefined : alignedPoseFor(focusSource);
+    const anchorAlignment = anchorIndex === null ? 0 : focusAlignments?.get(anchorIndex) ?? 0;
     const focusAngle = requestedFocusAngle ?? focusPose?.angle ?? 0;
     const fadeDistance = layout.angularStep * 6;
     const candidates: Candidate[] = [];
 
-    function quadFor(pose: WallPose, weight: number): [Point, Point, Point, Point] | null {
+    function quadFor(
+      pose: WallPose,
+      weight: number,
+      alignment: number,
+    ): [Point, Point, Point, Point] | null {
       const poseScale = focusScaleAt(weight);
       const poseDistance = focusAdvanceAt(weight);
       const frontDist = poseDistance + COVER_DEPTH * poseScale;
@@ -231,7 +254,11 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       const poseCos = Math.cos(pose.angle);
       const localX = pose.x - poseSin * frontDist;
       const localZ = pose.z + poseCos * frontDist;
-      position.set(localX, pose.y + focusHeightOffsetAt(pose.y, weight), localZ);
+      position.set(
+        localX,
+        pose.y + focusHeightOffsetAt(pose.y, Math.max(weight, alignment)),
+        localZ,
+      );
       euler.set(0, pose.rotationY, 0);
       quaternion.setFromEuler(euler);
       scale.set(poseScale, poseScale, poseScale);
@@ -261,27 +288,29 @@ export function createWallLabels(container: HTMLElement): WallLabels {
       !focusPose.fill &&
       focusPose.track !== null &&
       anchorWeight > 0.0001
-        ? quadFor(focusPose, anchorWeight)
+        ? quadFor(focusPose, anchorWeight, anchorAlignment)
         : null;
 
     for (const pose of layout.poses) {
       if (pose.fill || pose.track === null) continue;
-      const viewDistance = Math.abs(wrapAngle(pose.angle - viewAngle));
+      const alignedPose = alignedPoseFor(pose);
+      const viewDistance = Math.abs(wrapAngle(alignedPose.angle - viewAngle));
       if (viewDistance > Math.PI / 2 + 0.05) continue;
       const weight = weightFor(pose.index);
+      const alignment = focusAlignments?.get(pose.index) ?? 0;
       const focused = weight > 0.0001;
       const poseScale = focusScaleAt(weight);
       const poseDistance = focusAdvanceAt(weight);
       const frontDist = poseDistance + COVER_DEPTH * poseScale;
-      const poseSin = Math.sin(pose.angle);
-      const poseCos = Math.cos(pose.angle);
-      const localX = pose.x - poseSin * frontDist;
-      const localZ = pose.z + poseCos * frontDist;
+      const poseSin = Math.sin(alignedPose.angle);
+      const poseCos = Math.cos(alignedPose.angle);
+      const localX = alignedPose.x - poseSin * frontDist;
+      const localZ = alignedPose.z + poseCos * frontDist;
       const centerZ = -sinRotation * localX + cosRotation * localZ;
       if (centerZ > camera.position.z + BEHIND_MARGIN) continue;
       center.set(
         cosRotation * localX + sinRotation * localZ,
-        pose.y + focusHeightOffsetAt(pose.y, weight),
+        pose.y + focusHeightOffsetAt(pose.y, Math.max(weight, alignment)),
         centerZ,
       );
       cameraSpace.copy(center).applyMatrix4(camera.matrixWorldInverse);
@@ -299,7 +328,7 @@ export function createWallLabels(container: HTMLElement): WallLabels {
         continue;
       }
 
-      const corners = quadFor(pose, weight);
+      const corners = quadFor(alignedPose, weight, alignment);
       if (corners === null) continue;
       if (pose.index !== anchorIndex && focusQuad !== null && quadsOverlap(corners, focusQuad)) continue;
 

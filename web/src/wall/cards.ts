@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import type { WallLayout, WallPose } from './layout.ts';
 import type { CoverAtlas } from './texture.ts';
 import {
+  alignFocusPose,
   focusAdvanceAt,
   focusHeightOffsetAt,
   focusScaleAt,
 } from './transition.ts';
-import type { FocusWeights } from './transition.ts';
+import type { FocusAlignments, FocusWeights } from './transition.ts';
 import {
   BRIGHTNESS_GLSL,
   BRIGHTNESS_UNIFORM_DECL,
@@ -87,7 +88,12 @@ export interface WallCards {
     opacity: Float32Array;
     commit: () => void;
   };
-  setFocusWeights: (weights: FocusWeights, focusAngle: number) => void;
+  setFocusWeights: (
+    weights: FocusWeights,
+    focusAngle: number,
+    rotationY: number,
+    alignments: FocusAlignments,
+  ) => void;
   outlineVisible: () => boolean;
   dispose: () => void;
 }
@@ -187,12 +193,14 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
   group.add(outline.mesh);
 
   let weights = new Map<number, number>();
-  function setWeightAt(index: number, weight: number): void {
-    const pose = layout.poses[index];
-    if (pose === undefined) return;
+  let alignments = new Map<number, number>();
+  function setWeightAt(index: number, weight: number, rotationY: number, alignment: number): void {
+    const source = layout.poses[index];
+    if (source === undefined) return;
+    const pose = alignFocusPose(source, layout.radius, rotationY, alignment);
     const scale = focusScaleAt(weight);
     const advance = focusAdvanceAt(weight);
-    const heightOffset = focusHeightOffsetAt(pose.y, weight);
+    const heightOffset = focusHeightOffsetAt(pose.y, Math.max(weight, alignment));
     cards.setMatrixAt(index, instanceMatrix(pose, advance, heightOffset, scale));
     covers.setMatrixAt(
       index,
@@ -204,24 +212,48 @@ export function createCards(layout: WallLayout, coverAtlas: CoverAtlas): WallCar
     );
   }
 
-  function setFocusWeights(nextWeights: FocusWeights, focusAngle: number): void {
-    const changed = new Set<number>([...weights.keys(), ...nextWeights.keys()]);
+  function setFocusWeights(
+    nextWeights: FocusWeights,
+    focusAngle: number,
+    rotationY: number,
+    nextAlignments: FocusAlignments,
+  ): void {
+    const changed = new Set<number>([
+      ...weights.keys(),
+      ...nextWeights.keys(),
+      ...alignments.keys(),
+      ...nextAlignments.keys(),
+    ]);
     for (const index of changed) {
       const next = nextWeights.get(index) ?? 0;
-      if ((weights.get(index) ?? 0) !== next) setWeightAt(index, next);
+      const alignment = nextAlignments.get(index) ?? 0;
+      if (
+        alignment > 0 ||
+        (weights.get(index) ?? 0) !== next ||
+        (alignments.get(index) ?? 0) !== alignment
+      ) {
+        setWeightAt(index, next, rotationY, alignment);
+      }
     }
     weights = new Map([...nextWeights].filter(([, value]) => value >= 0.0001));
+    alignments = new Map([...nextAlignments].filter(([, value]) => value >= 0.0001));
     const entry = [...weights].sort((a, b) => b[1] - a[1])[0];
-    const pose = entry === undefined ? undefined : layout.poses[entry[0]];
-    if (entry === undefined || pose === undefined) {
+    const source = entry === undefined ? undefined : layout.poses[entry[0]];
+    if (entry === undefined || source === undefined) {
       outline.setVisible(false);
     } else {
       const weight = entry[1];
+      const pose = alignFocusPose(
+        source,
+        layout.radius,
+        rotationY,
+        nextAlignments.get(entry[0]) ?? 0,
+      );
       outline.setFocusPose(
         pose,
         focusScaleAt(weight),
         focusAdvanceAt(weight),
-        focusHeightOffsetAt(pose.y, weight),
+        focusHeightOffsetAt(pose.y, Math.max(weight, nextAlignments.get(entry[0]) ?? 0)),
       );
       outline.setOpacity(weight);
       outline.setVisible(true);

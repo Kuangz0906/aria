@@ -23,15 +23,18 @@ import { coverSourceUrl, createCoverAtlas } from './texture.ts';
 import type { CoverAtlas } from './texture.ts';
 import {
   FOCUS_TRANSITION_MS,
+  alignFocusPose,
+  focusAlignmentRampAt,
   focusAdvanceAt,
   focusAngleAt,
   focusHeightOffsetAt,
   focusScaleAt,
   focusTransitionProgress,
+  settleFocusAlignments,
   settleFocusWeights,
   shortestAngleDelta,
 } from './transition.ts';
-import type { FocusWeights } from './transition.ts';
+import type { FocusAlignments, FocusWeights } from './transition.ts';
 
 export const FOCUS_CHANGE_EVENT = 'wall:focuschange';
 
@@ -205,6 +208,7 @@ export function mountWall(
   const pointer = new THREE.Vector2();
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let focusWeights: FocusWeights = new Map();
+  let focusAlignments: FocusAlignments = new Map();
   let focusBrightnessAngle = 0;
   let roamVelocity = 0;
   let roamActive = false;
@@ -221,6 +225,7 @@ export function mountWall(
   let focusTransition: {
     startedAt: number;
     durationMs: number;
+    fromAlignments: FocusAlignments;
     fromWeights: FocusWeights;
     fromRotation: number;
     toRotation: number;
@@ -310,10 +315,10 @@ export function mountWall(
     }
   }
 
-  function applyRotationToUi(radians: number): void {
+  function applyRotationToUi(radians: number, loadCovers = true): void {
     const degrees = ((Math.round((radians * 180) / Math.PI) % 360) + 360) % 360;
     probe.angle = degrees;
-    pumpIfAngleChanged();
+    if (loadCovers) pumpIfAngleChanged();
   }
 
   function nearestFocusIndex(angle: number): number {
@@ -340,6 +345,7 @@ export function mountWall(
       focusIndex,
       focusWeights,
       focusAngle: focusBrightnessAngle,
+      focusAlignments,
     });
   }
 
@@ -347,15 +353,23 @@ export function mountWall(
     poseIndex: number,
     weight: number,
     rotationY: number,
+    alignments: FocusAlignments,
   ): boolean {
-    const pose = layout.poses[poseIndex];
-    if (pose === undefined) return false;
+    const source = layout.poses[poseIndex];
+    if (source === undefined) return false;
+    const alignment = alignments.get(poseIndex) ?? 0;
+    const pose = alignFocusPose(
+      source,
+      layout.radius,
+      rotationY,
+      alignment,
+    );
     const scale = focusScaleAt(weight);
     const advance = focusAdvanceAt(weight);
     const depth = advance + COVER_DEPTH * scale;
     focusPosition.set(
       pose.x - Math.sin(pose.angle) * depth,
-      pose.y + focusHeightOffsetAt(pose.y, weight),
+      pose.y + focusHeightOffsetAt(pose.y, Math.max(weight, alignment)),
       pose.z + Math.cos(pose.angle) * depth,
     );
     focusEuler.set(0, pose.rotationY, 0);
@@ -386,10 +400,15 @@ export function mountWall(
     return true;
   }
 
-  function applyFocusGeometry(weights: FocusWeights, brightnessAngle: number): void {
+  function applyFocusGeometry(
+    weights: FocusWeights,
+    brightnessAngle: number,
+    alignments: FocusAlignments,
+  ): void {
     focusWeights = weights;
+    focusAlignments = alignments;
     focusBrightnessAngle = brightnessAngle;
-    cards.setFocusWeights(weights, brightnessAngle);
+    cards.setFocusWeights(weights, brightnessAngle, cards.group.rotation.y, alignments);
     probe.focusOutlined = cards.outlineVisible();
     let dominantIndex: number | null = null;
     let dominantWeight = 0;
@@ -400,9 +419,8 @@ export function mountWall(
       }
     }
     probe.focusVisible =
-      dominantIndex === null ||
-      dominantWeight < 0.5 ||
-      isFocusVisible(dominantIndex, dominantWeight, cards.group.rotation.y);
+      dominantIndex !== null &&
+      isFocusVisible(dominantIndex, dominantWeight, cards.group.rotation.y, alignments);
   }
 
   function currentRoamSensitivity(): number {
@@ -479,6 +497,7 @@ export function mountWall(
       focusTransition = {
         startedAt: now,
         durationMs: FOCUS_TRANSITION_MS,
+        fromAlignments: new Map(focusAlignments),
         fromWeights: new Map(focusWeights),
         fromRotation,
         toRotation,
@@ -492,15 +511,20 @@ export function mountWall(
     } else {
       focusIndex = next;
       focusTransition = null;
+      focusAlignments = new Map();
       if (turn && valid) cards.group.rotation.y = focusAngleOf(pose);
       const weights: FocusWeights = valid ? new Map([[next, 1]]) : new Map();
-      applyFocusGeometry(weights, valid ? pose.angle : cards.group.rotation.y);
+      applyFocusGeometry(
+        weights,
+        valid ? pose.angle : cards.group.rotation.y,
+        focusAlignments,
+      );
       probe.transitioning = false;
       probe.transitionProgress = 1;
     }
 
     if (focusTransition !== null) {
-      applyFocusGeometry(focusWeights, focusBrightnessAngle);
+      applyFocusGeometry(focusWeights, focusBrightnessAngle, focusAlignments);
     }
     applyRotationToUi(cards.group.rotation.y);
     probe.focusIndex = next;
@@ -524,6 +548,13 @@ export function mountWall(
       focusTransition.targetIndex,
       progress,
     );
+    const nextAlignments = settleFocusAlignments(
+      focusTransition.fromWeights,
+      focusTransition.fromAlignments,
+      focusTransition.targetIndex,
+      progress,
+      focusAlignmentRampAt(elapsed),
+    );
     const rotation = focusAngleAt(
       focusTransition.fromRotation,
       focusTransition.toRotation,
@@ -535,8 +566,8 @@ export function mountWall(
       focusTransition.toFocusAngle,
       progress,
     );
-    applyFocusGeometry(nextWeights, brightnessAngle);
-    applyRotationToUi(rotation);
+    applyFocusGeometry(nextWeights, brightnessAngle, nextAlignments);
+    applyRotationToUi(rotation, false);
     probe.transitionProgress = progress;
     updateLabels();
 
@@ -547,7 +578,8 @@ export function mountWall(
           ? new Map()
           : new Map([[completed.targetIndex, 1]]);
       cards.group.rotation.y = completed.toRotation;
-      applyFocusGeometry(finalWeights, completed.toFocusAngle);
+      focusAlignments = new Map();
+      applyFocusGeometry(finalWeights, completed.toFocusAngle, focusAlignments);
       applyRotationToUi(completed.toRotation);
       probe.transitioning = false;
       probe.transitionProgress = 1;
@@ -568,6 +600,7 @@ export function mountWall(
     const previousFocus = focusIndex;
     focusTransition = null;
     focusWeights = new Map();
+    focusAlignments = new Map();
     focusBrightnessAngle = preservedRotation;
     probe.transitioning = false;
     probe.transitionProgress = 1;

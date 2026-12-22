@@ -1,12 +1,15 @@
 # S43 切歌动画
 
-实现契约（2026-12-22，经评审简化）。换焦点时只沿最短方向旋转墙面一次，520ms 内归位；前半段旧焦点退回墙内，后半段新焦点归位，任一时刻最多一张放大卡和一枚轮廓。点击卡片不再触发墙面波纹。
+实现契约（2026-12-22，经联合评审优化）。换焦点时只沿最短方向旋转墙面一次，520ms 内归位。前半段旧焦点缩小并沿环面回到墙位，新焦点以接近原尺寸滑入焦点位；交接后只放大新焦点。任一时刻只保留一枚轮廓，避免两张放大卡叠在一起。点击卡片不再触发墙面波纹。
 
-## 纯函数过渡（`web/src/wall/transition.ts`，新增）
+## 纯函数过渡（`web/src/wall/transition.ts`）
 
 ```ts
 export const FOCUS_TRANSITION_MS = 520;
+export const FOCUS_ALIGNMENT_RAMP_MS = 90;
+export const FOCUS_HANDOFF_WEIGHT = 0.08;
 export type FocusWeights = ReadonlyMap<number, number>;
+export type FocusAlignments = ReadonlyMap<number, number>;
 
 export function focusTransitionProgress(elapsedMs: number, durationMs?: number): number;
 export function focusAngleAt(from: number, to: number, progress: number): number;
@@ -15,31 +18,45 @@ export function settleFocusWeights(
   targetIndex: number | null,
   progress: number,
 ): Map<number, number>;
+export function focusAlignmentRampAt(elapsedMs: number, durationMs?: number): number;
+export function settleFocusAlignments(
+  from: FocusWeights,
+  fromAlignments: FocusAlignments,
+  targetIndex: number | null,
+  progress: number,
+  ramp: number,
+): Map<number, number>;
+export function alignFocusPose(
+  pose: WallPose,
+  radius: number,
+  viewAngle: number,
+  alignment: number,
+): WallPose;
 export function focusScaleAt(weight: number): number;
 export function focusAdvanceAt(weight: number): number;
 export function focusHeightOffsetAt(rowY: number, weight: number): number;
 ```
 
 - 默认时长 `520ms`，低于 600ms 失败线。进度先夹在 `[0, 1]`，再用三次缓入缓出 `4p³`（前半）与 `1 - (-2p+2)³/2`（后半）；0 时为 0，0.5 时为 0.5，1 时为 1。
-- `settleFocusWeights` 先让已有权重在前半段平滑退回 0，再从后半段让目标从 0 平滑升到 1；新旧权重不交叉，所以不会出现两张同时放大的卡。低于 `0.0001` 的残留不写入结果，传入 Map 不变。
 - `focusAngleAt` 沿 `[-π, π]` 的最短角差插值；返回未归一化的连续角度，避免跨越 0/2π 时倒转整圈。`progress=0/1` 精确返回起止角。
-- 权重为 0 时缩放 1、前移 0、纵向偏移 0，保持 S32 的墙面原位；权重为 1 时缩放 `FOCUS_SCALE`、前移 `FOCUS_ADVANCE`，并以 `focusHeightOffsetAt(pose.y, 1) = -pose.y` 归到视口中央。纵向归位使用 `1 - (1 - weight)^2`，让卡片在放大并前移的中段就收进视口，避免等权交叉时从上下边缘裁切。
-- 系统启用“减少动态效果”时，场景把时长降为 0，直接落到终态；纯函数默认仍按 520ms 计算，便于单测和探针。
+- `settleFocusWeights` 前半段让旧权重降到 0，同时只让新卡升到 `FOCUS_HANDOFF_WEIGHT=0.08`；中点及后半段由新卡从 0.08 升到 1。这样真正显著放大的始终只有一张，同时任一帧都有非零焦点权重，不再出现中点空档。低于 `0.0001` 的残留不写入结果，传入 Map 不变。
+- `settleFocusAlignments` 独立控制位置：新卡在进度 0.35 前到达焦点视角，`FOCUS_ALIGNMENT_RAMP_MS=90` 内把旧卡稳定在当前视角；旧卡在交接前的最后 7% 进度沿环面返回墙位。中断时从上一帧的权重和对齐强度续接，不跳回起点。
+- 权重为 0 时缩放 1、前移 0；权重为 1 时缩放 `FOCUS_SCALE`、前移 `FOCUS_ADVANCE`。纵向偏移取 `max(weight, alignment)`，让新卡到达焦点位时已完成上下归位，避免它在接管轮廓的瞬间被视口上、下缘裁切。系统启用“减少动态效果”时直接落终态。
 
 ## 卡片几何与附属层
 
-- `cards.ts` 的 `setFocusWeights(weights, focusAngle)` 按每个非零权重更新对应实例的卡体、封面与音符矩阵；同时把亮度中心设为插值中的焦点角。`outlineVisible()` 返回任一焦点轮廓是否可见。
-- 焦点轮廓只使用一个网格，始终跟随当前权重最大的卡片；缩放、前移、纵向偏移与卡片相同，透明度取权重。旋转中途点击另一张卡时也从当前状态续接，但不会新增第二个轮廓。
-- `labels.ts` 接收同一份权重与焦点角，标签的矩阵、遮挡优先级和暗化距离随卡片同步移动，不会提前跳到新焦点位。
-- 动画从当前已显示的旋转角、权重和暗化角开始。中途切歌时先快照这些值，再建立新目标；不得跳回上一个过渡的起点。
+- `cards.ts` 的 `setFocusWeights(weights, focusAngle, rotationY, alignments)` 用同一份权重和逐卡对齐强度更新卡体、封面、音符和单个轮廓。`outlineVisible()` 返回该轮廓是否可见。
+- 轮廓只保留一个网格，始终跟随当前权重最大的卡片。新旧权重只在极小的交接权重下同时存在，显著放大的旧卡先回到墙位，新卡接管时已位于焦点位，因此不会出现两张 1.8 倍卡互相遮挡，也不需要四枚轮廓。
+- `labels.ts` 接收同一份权重、对齐强度和焦点角；投影标签、遮挡优先级和暗化距离随卡片同步移动，不提前跳到新焦点位。
+- 动画从当前已显示的旋转角、权重、对齐强度和暗化角开始。中途切歌时先快照这些值，再建立新目标。
 
 ## 场景与探针（`web/src/wall/scene.ts`）
 
 - 有轨道的普通换焦点走 520ms 过渡；首次建墙、`setAngle` 重新选取最近卡片、无轨道视图与减少动态效果直接落终态。焦点元数据、信息条事件和播放同步仍在换焦点请求发生时立即更新，视觉几何随后连续运动。
-- `Window.__wallProbe` 增加 `transitioning`、`transitionProgress`（缓动后 0–1）、`transitionMs`（最近一次实际结束耗时）与 `focusVisible`（当前焦点权重达到 0.5 时检查四角投影均在视口内；低于 0.5 时卡片正在进出墙面，不算焦点卡）。静态时 `transitioning=false`、`transitionProgress=1`、`focusVisible` 仍按当前变换计算。
-- 单帧循环在动画期间更新组旋转、实例权重、轮廓、暗化与标签，然后渲染；结束时把浮点残差精确收敛到目标，再记录实际耗时。
+- `Window.__wallProbe` 的 `focusVisible` 严格检查当前权重最大的视觉焦点卡四角投影均在视口内，不再把缺失权重或低于 0.5 的时段当成可见。静态与过渡均使用同一判定。
+- 单帧循环在动画期间更新组旋转、逐卡权重与对齐、轮廓、暗化与标签，然后渲染；结束时把浮点残差精确收敛到目标，再记录实际耗时。动画经过的中间视角不触发封面加载，到达目标视角后再补载。
 
 ## 验证契约
 
-- 单元：`transition.test.ts` 覆盖默认时长、进度夹取、缓动端点/中点/对称/单调、最短角插值、权重交叉淡入淡出与不修改输入。
-- 实机：新增 `verify.mjs app --scenario focus-animation`，在真实 Chrome 的 2000 卡片墙上连切 20 次，验证每次都能进入过渡并收敛、最近耗时不超过 600ms、动画期间目标卡四角始终在视口内；逐帧截取一组中间帧与最终帧并生成联系表 `artifacts/focus-animation.png`。使用页面内 rAF 对全部过渡采样，帧率失败线 55 FPS。
+- 单元：`transition.test.ts` 覆盖时长、进度夹取、缓动端点/中点/单调、最短角插值、非零交接权重、旧卡回墙与新卡入位、打断续接及环面对齐。
+- 实机：`verify.mjs app --scenario focus-animation` 在真实 Chrome 的 2000 卡片墙上先做一次 180° 对面跳转，再连切 20 次；逐帧断言 `focusVisible` 与单轮廓均无失败、每次收敛且不超过 600ms、帧率不低于 55 FPS。随后验证五次连续打断和减少动态效果，并写出六帧联系表 `artifacts/focus-animation.png`。
