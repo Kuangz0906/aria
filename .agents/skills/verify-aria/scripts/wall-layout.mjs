@@ -66,7 +66,7 @@ async function run() {
     coverage: {},
     angleViaProbe: null,
     sliderAbsent: false,
-    rippleTime: null,
+    rippleAbsent: false,
     consoleErrors: [],
     evidence: ANGLES.map((angle) => `artifacts/wall-${angle}.png`),
     evidenceExists: false,
@@ -119,10 +119,9 @@ async function run() {
 
     await page.evaluate(() => globalThis.window.__wallProbe?.setAngle(45));
     result.angleViaProbe = await page.evaluate(() => globalThis.window.__wallProbe?.angle ?? null);
-
-    await page.mouse.click(640, 400);
-    await page.waitForTimeout(80);
-    result.rippleTime = await page.evaluate(() => globalThis.window.__wallProbe?.rippleTime ?? null);
+    result.rippleAbsent = await page.evaluate(
+      () => !("rippleTime" in (globalThis.window.__wallProbe ?? {})),
+    );
 
     result.evidenceExists = ANGLES.every((angle) => existsSync(join(artifactsDir, `wall-${angle}.png`)));
     result.ok =
@@ -134,8 +133,7 @@ async function run() {
       ANGLES.every((angle) => (result.coverage[angle] ?? 0) >= MIN_COVERAGE) &&
       result.angleViaProbe === 45 &&
       result.sliderAbsent &&
-      result.rippleTime !== null &&
-      result.rippleTime < 0.5 &&
+      result.rippleAbsent &&
       result.consoleErrors.length === 0 &&
       result.evidenceExists;
   } catch (error) {

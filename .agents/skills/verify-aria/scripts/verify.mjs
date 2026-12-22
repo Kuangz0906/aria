@@ -32,7 +32,7 @@ const importingScreenshotPath = join(artifactsDir, 'importing.png');
 const clickToSoundScreenshotPath = join(artifactsDir, 'click-to-sound.png');
 const clickToSoundUnplayablePath = join(artifactsDir, 'click-to-sound-unplayable.png');
 const CLICK_TO_SOUND_LIMIT_MS = 2000;
-const CLICK_TO_SOUND_UNPLAYABLE_INDEX = 2;
+const CLICK_TO_SOUND_UNPLAYABLE_INDEX = 11;
 const playbarScreenshotPath = join(artifactsDir, 'playbar.png');
 const focusAnimationScreenshotPath = join(artifactsDir, 'focus-animation.png');
 const FOCUS_ANIMATION_LIMIT_MS = 600;
@@ -1341,6 +1341,7 @@ async function runPlaybar() {
     seekMaxMs: null,
     volumeMute: null,
     autoNext: [],
+    roamWhilePlaying: null,
     fixturePlaybarCount: null,
     consoleErrors: [],
     evidence: ['artifacts/playbar.png'],
@@ -1956,6 +1957,49 @@ async function runPlaybar() {
         advanceSnapshot.focusbarTitle === `${trackSecond.name} - 验证歌手`,
     });
 
+    // While audio keeps playing, a wall drag settles on the nearest card and is not
+    // pulled back to the playing track by subsequent timeline updates.
+    const beforeRoam = await readPlaybarSnapshot(page);
+    await page.mouse.move(960, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) {
+      await page.mouse.move(960 - step * 60, 400);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+    await page.waitForFunction(
+      () => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1 &&
+          wall.focusOutlined === true &&
+          wall.focusVisible === true
+        );
+      },
+      null,
+      { timeout: 6000, polling: 25 },
+    );
+    const settledRoam = await readPlaybarSnapshot(page);
+    await page.waitForTimeout(900);
+    const laterRoam = await readPlaybarSnapshot(page);
+    result.roamWhilePlaying = {
+      beforeIndex: beforeRoam.focusIndex,
+      settledIndex: settledRoam.focusIndex,
+      laterIndex: laterRoam.focusIndex,
+      settledFocusbarTitle: settledRoam.focusbarTitle,
+      playingTitle: laterRoam.title,
+      timelineAdvancedMs:
+        laterRoam.audio !== null && beforeRoam.audio !== null
+          ? Math.round((laterRoam.audio.currentTime - beforeRoam.audio.currentTime) * 1000)
+          : null,
+      stayedOnRoamFocus:
+        settledRoam.focusIndex !== beforeRoam.focusIndex &&
+        laterRoam.focusIndex === settledRoam.focusIndex,
+      stillPlaying: laterRoam.audio !== null && laterRoam.audio.paused === false,
+    };
+
     // fixture view must not render the playbar (fixture covers intentionally include broken URLs)
     const mainConsoleErrors = result.consoleErrors.slice();
     await page.goto(`${WEB_URL}?fixture=2000`, { waitUntil: 'commit' });
@@ -2016,6 +2060,10 @@ async function runPlaybar() {
       result.autoNext.length === 2 &&
       result.autoNext.every((entry) => entry.matched) &&
       result.autoNext[0]?.wrapped === true &&
+      result.roamWhilePlaying?.stayedOnRoamFocus === true &&
+      result.roamWhilePlaying?.stillPlaying === true &&
+      result.roamWhilePlaying?.timelineAdvancedMs !== null &&
+      result.roamWhilePlaying.timelineAdvancedMs >= 500 &&
       result.fixturePlaybarCount === 0 &&
       result.consoleErrors.length === 0 &&
       existsSync(playbarScreenshotPath);
