@@ -442,7 +442,7 @@ export function mountWall(
     focusTransition = null;
     probe.transitioning = false;
     probe.transitionProgress = 1;
-    applyFocusGeometry(new Map(), cards.group.rotation.y);
+    applyFocusGeometry(new Map(), cards.group.rotation.y, new Map());
     updateLabels();
   }
 
@@ -456,7 +456,7 @@ export function mountWall(
     cards.group.rotation.y += deltaRadians;
     applyRotationToUi(cards.group.rotation.y);
     if (roamActive) {
-      applyFocusGeometry(new Map(), cards.group.rotation.y);
+      applyFocusGeometry(new Map(), cards.group.rotation.y, new Map());
     }
     updateLabels();
   }
