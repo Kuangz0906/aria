@@ -1,0 +1,132 @@
+{
+  "ok": true,
+  "port": 8801,
+  "baselinePort": 8803,
+  "cacheMaxBytes": 52428800,
+  "coverSource": {
+    "covers": 56,
+    "bytesPerCover": 1048576,
+    "totalBytes": 58720256
+  },
+  "warm": {
+    "requests": 56,
+    "misses": 56,
+    "hits": 0,
+    "bypass": 0,
+    "upstreamRequests": 56,
+    "errors": []
+  },
+  "eviction": {
+    "afterWarm": {
+      "entries": 49,
+      "binFiles": 49,
+      "jsonFiles": 49,
+      "binBytes": 51380224,
+      "metadataBytes": 2744,
+      "bytes": 51382968,
+      "tempFiles": 0,
+      "otherFiles": 0,
+      "paired": true
+    },
+    "evictedOldestAbsent": true,
+    "recentRetained": 8,
+    "refetch": {
+      "status": 200,
+      "cacheState": "miss",
+      "contentType": "image/jpeg",
+      "cacheControl": "no-store",
+      "bytesMatch": true,
+      "upstreamRequests": 1
+    },
+    "postRefetch": {
+      "entries": 49,
+      "binFiles": 49,
+      "jsonFiles": 49,
+      "binBytes": 51380224,
+      "metadataBytes": 2744,
+      "bytes": 51382968,
+      "tempFiles": 0,
+      "otherFiles": 0,
+      "paired": true
+    }
+  },
+  "timing": {
+    "samplesPerSide": 24,
+    "covers": 8,
+    "baseline": {
+      "samples": 24,
+      "medianMs": 11.274,
+      "minMs": 9.254,
+      "maxMs": 35.654,
+      "errors": 0,
+      "errorDetails": [],
+      "upstreamRequests": 24,
+      "cacheStates": [
+        "bypass"
+      ]
+    },
+    "cacheHit": {
+      "samples": 24,
+      "medianMs": 7.929,
+      "minMs": 6.677,
+      "maxMs": 11.903,
+      "errors": 0,
+      "errorDetails": [],
+      "upstreamRequests": 0,
+      "cacheStates": [
+        "hit"
+      ]
+    },
+    "speedup": 1.422,
+    "faster": true,
+    "upstreamRequestsDuringTiming": 24
+  },
+  "restart": {
+    "log": {
+      "loadMs": 15,
+      "entries": 49,
+      "bytesMiB": 49,
+      "limitMiB": 50
+    },
+    "beforeRestart": {
+      "entries": 49,
+      "binFiles": 49,
+      "jsonFiles": 49,
+      "binBytes": 51380224,
+      "metadataBytes": 2744,
+      "bytes": 51382968,
+      "tempFiles": 0,
+      "otherFiles": 0,
+      "paired": true
+    },
+    "afterRestart": {
+      "entries": 49,
+      "binFiles": 49,
+      "jsonFiles": 49,
+      "binBytes": 51380224,
+      "metadataBytes": 2744,
+      "bytes": 51382968,
+      "tempFiles": 0,
+      "otherFiles": 0,
+      "paired": true
+    },
+    "library": {
+      "status": 200,
+      "playlists": 1,
+      "tracks": 1,
+      "playlistId": "qq:pl-cover-check",
+      "trackId": "qq:track-cover-check"
+    },
+    "cachedCover": {
+      "index": 55,
+      "status": 200,
+      "cacheState": "hit",
+      "contentType": "image/jpeg",
+      "cacheControl": "no-store",
+      "bytesMatch": true
+    },
+    "uncachedCoverStatus": 502
+  },
+  "artifact": "artifacts/cover-cache.json",
+  "artifactExists": true
+}
