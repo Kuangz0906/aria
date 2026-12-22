@@ -24,7 +24,7 @@ export function focusHeightOffsetAt(rowY: number, weight: number): number;
 - `settleFocusWeights` 先让已有权重在前半段平滑退回 0，再从后半段让目标从 0 平滑升到 1；新旧权重不交叉，所以不会出现两张同时放大的卡。低于 `0.0001` 的残留不写入结果，传入 Map 不变。
 - `focusAngleAt` 沿 `[-π, π]` 的最短角差插值；返回未归一化的连续角度，避免跨越 0/2π 时倒转整圈。`progress=0/1` 精确返回起止角。
 - 权重为 0 时缩放 1、前移 0、纵向偏移 0，保持 S32 的墙面原位；权重为 1 时缩放 `FOCUS_SCALE`、前移 `FOCUS_ADVANCE`，并以 `focusHeightOffsetAt(pose.y, 1) = -pose.y` 归到视口中央。纵向归位使用 `1 - (1 - weight)^2`，让卡片在放大并前移的中段就收进视口，避免等权交叉时从上下边缘裁切。
-- 系统启用“减少动态效果”时，场景把时长降为 0，直接落到终态；纯函数默认仍按 520ms 计算，便于单测和探针。
+- 系统启用“减少动态效果”时，场景不建立 520ms 过渡而直接落到终态；运行中切到减少动态会把已有过渡立即收敛，纯函数默认仍按 520ms 计算，便于单测和探针。
 
 ## 卡片几何与附属层
 
@@ -36,7 +36,8 @@ export function focusHeightOffsetAt(rowY: number, weight: number): number;
 ## 场景与探针（`web/src/wall/scene.ts`）
 
 - 有轨道的普通换焦点走 520ms 过渡；首次建墙、`setAngle` 重新选取最近卡片、无轨道视图与减少动态效果直接落终态。焦点元数据与 `wall:focuschange` 信息条事件在换焦点请求发生时立即更新，视觉几何随后连续运动；播放同步只在 `playback:state` 的 `trackId` 切换到新曲目时调用 `setFocus`，同一曲目的时间进度、暂停、跳转或音量快照不再抢回焦点。
-- 手动漫游（拖拽或滚轮）开始时取消正在进行的焦点过渡并清空放大权重与轮廓，亮度中心跟随墙面当前旋转。惯性停止后先归一化旋转角，再调用 `setFocusAt(nearest, true, true)`：从空权重沿最短方向对齐最近卡，后半段让该卡放大归位。即使最近卡就是原 `focusIndex`，只要权重未到 1 或角度未对齐也走同一 520ms 过渡，不会瞬间跳过去。键盘、探针、播放切歌和 `setAngle` 会先取消漫游惯性。
+- 手动漫游（拖拽或滚轮）开始时取消正在进行的焦点过渡并清空放大权重与轮廓，亮度中心跟随墙面当前旋转。松手和滚轮后的滑行、减速、目标卡放大描边与精确归位由同一个临界阻尼磁吸弹簧完成，不再在停稳后启动第二次 520ms 过渡；完整的弹簧、预测列、权重斜坡和探针契约以 `wall-roam.md` 为准。键盘、探针、播放切歌和 `setAngle` 会先取消磁吸并复用本文件的 520ms 单次过渡。
+- 方向键只有普通、无组合修饰且没有交给表单控件或打开的对话框时才切换焦点；输入框、可编辑区、滑块和其他可编辑控件保留自己的方向键行为。系统动态减少动态偏好的变化由 `MediaQueryList` 监听，运行中的点击过渡立即落终态，已有磁吸立即停止并落最近列。
 - `Window.__wallProbe` 增加 `transitioning`、`transitionProgress`（缓动后 0–1）、`transitionMs`（最近一次实际结束耗时）与 `focusVisible`（当前焦点权重达到 0.5 时检查四角投影均在视口内；低于 0.5 时卡片正在进出墙面，不算焦点卡）。静态时 `transitioning=false`、`transitionProgress=1`、`focusVisible` 仍按当前变换计算。
 - 单帧循环在动画期间更新组旋转、实例权重、轮廓、暗化与标签，然后渲染；结束时把浮点残差精确收敛到目标，再记录实际耗时。
 
@@ -44,4 +45,4 @@ export function focusHeightOffsetAt(rowY: number, weight: number): number;
 
 - 单元：`transition.test.ts` 覆盖默认时长、进度夹取、缓动端点/中点/对称/单调、最短角插值、顺序权重交接（前半旧卡退回、中点为空、后半新卡归位）与不修改输入。
 - 实机：新增 `verify.mjs app --scenario focus-animation`，在真实 Chrome 的 2000 卡片墙上连切 20 次，验证每次都能进入过渡并收敛、最近耗时不超过 600ms、动画期间目标卡四角始终在视口内；逐帧截取一组中间帧与最终帧并生成联系表 `artifacts/focus-animation.png`。使用页面内 rAF 对全部过渡采样，帧率失败线 55 FPS。
-- 单次归位：`wall-roam.mjs` 逐帧采样一次真实点卡，要求 `transitioning` 只出现一段、旋转方向不反转、停稳后再等待 180ms 角度和焦点事件均不再变化；`transition.test.ts` 锁定前半退回、后半到位且新旧权重不交叉。
+- 单次归位：`wall-roam.mjs` 逐帧采样一次真实点卡，要求 `transitioning` 只出现一段、旋转方向不反转、停稳后再等待 180ms 角度和焦点事件均不再变化；同一探针也验证运行中切到减少动态会立即完成已有过渡，以及普通方向键与控件、对话框之间的输入归属；`transition.test.ts` 锁定前半退回、后半到位且新旧权重不交叉。

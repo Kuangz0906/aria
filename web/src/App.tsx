@@ -16,6 +16,7 @@ import { FIXTURE_2000 } from './wall/__fixtures__/tracks.ts';
 import type { CSSProperties } from 'react';
 import type { WallTrack } from './wall/layout.ts';
 import type { WallPick } from './wall/pick.ts';
+import { shouldFocusPlaybackTrack } from './wall/playback-focus.ts';
 import { mountWall } from './wall/scene.ts';
 import type { MountWallOptions, WallProbe } from './wall/scene.ts';
 import { PLAYBACK_STATE_EVENT, createPlaybackController, isPlaybackState } from './playback/controller.ts';
@@ -105,7 +106,7 @@ export function App() {
         syncedPlaybackTrackRef.current = null;
         return;
       }
-      if (syncedPlaybackTrackRef.current === detail.trackId) return;
+      if (!shouldFocusPlaybackTrack(syncedPlaybackTrackRef.current, detail)) return;
       const probe = probeRef.current;
       if (probe === null) return;
       const index = visibleTracks.findIndex((track) => track.id === detail.trackId);

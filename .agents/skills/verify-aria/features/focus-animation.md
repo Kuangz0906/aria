@@ -8,7 +8,7 @@ With `?fixture=2000`, changing focus rotates the wall once along the shortest di
 - `focus-transition-layers` Card bodies, covers, notes, one outline, shader dimming and DOM labels all receive the same interpolated weights and focus angle. Outline colour is cool blue and follows only the highest-weight card.
 - `focus-transition-continuity` `window.__wallProbe.setFocus(index)` and the keyboard path start from the currently rendered rotation, weights and brightness angle. Repeated calls during motion snapshot that visible state and continue toward the latest target. The focus metadata and `wall:focuschange` event still update immediately.
 - `focus-transition-probe` `window.__wallProbe.transitioning`, `transitionProgress`, `transitionMs` and `focusVisible` expose convergence, eased progress, actual elapsed duration and whether a focus card at weight 0.5 or above projects all four corners inside the viewport.
-- `focus-reduced-motion` When the operating system requests reduced motion, a focus change lands on the final pose synchronously with no 520 ms transition.
+- `focus-reduced-motion` When the operating system requests reduced motion, a focus change lands on the final pose synchronously with no 520 ms transition. The mounted scene also listens for live preference changes and converges an already-running click transition to its target immediately.
 
 ## How to get to it (user POV)
 

@@ -3,6 +3,7 @@ import { COVER_DEPTH, createCards } from './cards.ts';
 import type { WallCards } from './cards.ts';
 import { minimumWallColumns } from './fill.ts';
 import { focusAngleOf } from './focus.ts';
+import { wallNavigationStep } from './keyboard.ts';
 import { createWallLabels } from './labels.ts';
 import { computeWallLayout } from './layout.ts';
 import type { WallLayout, WallTrack } from './layout.ts';
@@ -214,7 +215,8 @@ export function mountWall(
   let lastAtlasFlushAt = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reducedMotion = reducedMotionQuery.matches;
   let focusWeights: FocusWeights = new Map();
   let focusBrightnessAngle = 0;
   let roamActive = false;
@@ -490,6 +492,15 @@ export function mountWall(
       rotation + predictedRoamColumns(0, speed, ROAM_SPRING_OMEGA) * layout.angularStep;
     const targetIndex = nearestFocusIndex(predictedRotation);
     const pose = layout.poses[targetIndex];
+    if (
+      trackCount === 0 ||
+      pose === undefined ||
+      pose.fill ||
+      pose.track === null
+    ) {
+      settleRoamImmediately();
+      return;
+    }
     const targetRotation = rotation + shortestAngleDelta(rotation, pose?.angle ?? rotation);
     const offsetColumns = (rotation - targetRotation) / layout.angularStep;
     const focusStartsNow =
@@ -520,6 +531,7 @@ export function mountWall(
   function advanceRoamSpring(now: number): void {
     const spring = roamSpring;
     if (spring === null) return;
+    let rotationChanged = false;
     if (!spring.motionSettled) {
       const elapsedMs = Math.min(Math.max(0, now - spring.lastStepAt), 100);
       spring.lastStepAt = now;
@@ -533,6 +545,7 @@ export function mountWall(
         cards.group.rotation.y += step.deltaColumns * layout.angularStep;
         applyRotationToUi(cards.group.rotation.y);
         labelsDirty = true;
+        rotationChanged = true;
       }
       spring.offsetColumns += step.deltaColumns;
       spring.velocity = step.velocity;
@@ -542,6 +555,7 @@ export function mountWall(
         spring.motionSettled = true;
         cards.group.rotation.y = spring.targetRotation;
         applyRotationToUi(spring.targetRotation);
+        rotationChanged = true;
       }
     }
     if (
@@ -555,7 +569,7 @@ export function mountWall(
       spring.focusStartedAt === null
         ? 0
         : roamFocusWeight(now - spring.focusStartedAt, ROAM_FOCUS_RAMP_MS);
-    if (weight !== spring.focusWeight) {
+    if (weight !== spring.focusWeight || rotationChanged) {
       spring.focusWeight = weight;
       probe.roamFocusWeight = weight;
       applyFocusGeometry(
@@ -809,8 +823,10 @@ export function mountWall(
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
+      reducedMotionQuery.removeEventListener('change', onReducedMotionChange);
       if (hasWall) {
         scene.remove(cards.group);
         atlas.dispose();
@@ -833,11 +849,63 @@ export function mountWall(
     updateLabels();
   }
 
+  function onReducedMotionChange(event: MediaQueryListEvent): void {
+    reducedMotion = event.matches;
+    if (!reducedMotion) return;
+    const now = performance.now();
+    if (focusTransition !== null) {
+      focusTransition.startedAt = now - focusTransition.durationMs;
+      advanceFocusTransition(now);
+    }
+    if (roamActive && gesture?.dragging !== true) {
+      settleRoamImmediately();
+    }
+  }
+
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return (
+      target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), ' +
+          '[role="slider"], [role="spinbutton"], [role="textbox"], [role="combobox"], [role="listbox"]',
+      ) !== null
+    );
+  }
+
+  function hasOpenDialog(): boolean {
+    const dialogs = document.querySelectorAll(
+      '[role="dialog"], [role="alertdialog"], dialog[open]',
+    );
+    for (const dialog of dialogs) {
+      if (!(dialog instanceof HTMLElement) || dialog.hidden) continue;
+      const style = getComputedStyle(dialog);
+      if (
+        style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        dialog.getClientRects().length > 0
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function onKeyDown(event: KeyboardEvent): void {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     if (gesture?.dragging === true) return;
+    const step = wallNavigationStep({
+      key: event.key,
+      defaultPrevented: event.defaultPrevented,
+      isComposing: event.isComposing,
+      altKey: event.altKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+      modalOpen: hasOpenDialog(),
+      editableTarget: isEditableTarget(event.target),
+    });
+    if (step === 0) return;
     event.preventDefault();
-    setFocusAt(focusIndex + (event.key === 'ArrowRight' ? 1 : -1));
+    setFocusAt(focusIndex + step);
   }
 
   function cancelGesture(): void {
@@ -902,12 +970,16 @@ export function mountWall(
     }
     renderer.domElement.style.cursor = '';
     if (active.dragging) {
-      if (reducedMotion) {
-        settleRoamImmediately();
-        return;
+      if (!cancelled) {
+        const step = clientX - active.lastX;
+        if (step !== 0) {
+          applyRoamRotation(dragRotationDelta(step, currentRoamSensitivity()));
+        }
+        active.lastX = clientX;
       }
-      if (cancelled) {
-        beginMagneticSettle(0, now);
+      if (cancelled || reducedMotion) {
+        if (reducedMotion) settleRoamImmediately();
+        else beginMagneticSettle(0, now);
         return;
       }
       active.samples.push({ x: clientX, at: now });
@@ -959,11 +1031,23 @@ export function mountWall(
   }
 
   function onPointerUp(event: PointerEvent): void {
+    if (gesture?.pointerId !== event.pointerId) return;
     finishGesture(event.clientX, event.clientY, performance.now(), false);
   }
 
   function onPointerCancel(event: PointerEvent): void {
+    if (gesture?.pointerId !== event.pointerId) return;
     finishGesture(event.clientX, event.clientY, performance.now(), true);
+  }
+
+  function onWindowBlur(): void {
+    const active = gesture;
+    if (active !== null) {
+      finishGesture(active.lastX, active.startY, performance.now(), true);
+    }
+    if (roamActive && gesture?.dragging !== true) {
+      settleRoamImmediately();
+    }
   }
 
   function onWheel(event: WheelEvent): void {
@@ -999,8 +1083,10 @@ export function mountWall(
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerCancel);
+  window.addEventListener('blur', onWindowBlur);
   window.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKeyDown);
+  reducedMotionQuery.addEventListener('change', onReducedMotionChange);
   const frame = (): void => {
     if (disposed) return;
     const now = performance.now();
