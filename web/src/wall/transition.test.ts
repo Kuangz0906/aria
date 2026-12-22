@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { FOCUS_ADVANCE, FOCUS_SCALE } from './focus.ts';
 import type { WallPose } from './layout.ts';
 import {
+  FOCUS_ARRIVAL_AT,
+  FOCUS_HANDOFF_AT,
   FOCUS_HANDOFF_WEIGHT,
   FOCUS_TRANSITION_MS,
   alignFocusPose,
@@ -60,14 +62,17 @@ describe('focus interpolation', () => {
       [1, 1],
       [2, 0.4],
     ]);
-    expect([...settleFocusWeights(from, 3, 0.25)]).toEqual([
+    expect([...settleFocusWeights(from, 3, 0.2)]).toEqual([
       [1, 0.5],
       [2, 0.2],
       [3, FOCUS_HANDOFF_WEIGHT * 0.5],
     ]);
-    expect([...settleFocusWeights(from, 3, 0.5)]).toEqual([[3, FOCUS_HANDOFF_WEIGHT]]);
-    expect([...settleFocusWeights(from, 3, 0.75)]).toEqual([
-      [3, FOCUS_HANDOFF_WEIGHT + (1 - FOCUS_HANDOFF_WEIGHT) * 0.5],
+    expect(FOCUS_HANDOFF_AT).toBe(0.4);
+    expect([...settleFocusWeights(from, 3, FOCUS_HANDOFF_AT)]).toEqual([
+      [3, FOCUS_HANDOFF_WEIGHT],
+    ]);
+    expect([...settleFocusWeights(from, 3, 0.55)]).toEqual([
+      [3, FOCUS_HANDOFF_WEIGHT + (1 - FOCUS_HANDOFF_WEIGHT) * (1 - 0.75 ** 3)],
     ]);
     expect([...settleFocusWeights(from, 3, 1)]).toEqual([[3, 1]]);
     expect([...from]).toEqual([
@@ -76,22 +81,44 @@ describe('focus interpolation', () => {
     ]);
   });
 
+  it('pops soon after handoff and settles without overshoot', () => {
+    const from = new Map([[1, 1]]);
+    const atMidpoint = settleFocusWeights(from, 3, 0.5).get(3) ?? 0;
+    const atSixty = settleFocusWeights(from, 3, 0.6).get(3) ?? 0;
+
+    expect(atMidpoint).toBeCloseTo(0.46759, 5);
+    expect(atSixty).toBeCloseTo(0.72741, 5);
+    let previous = FOCUS_HANDOFF_WEIGHT;
+    for (let progress = FOCUS_HANDOFF_AT; progress < 1; progress += 0.01) {
+      const weight = settleFocusWeights(from, 3, progress).get(3) ?? 0;
+      expect(weight).toBeGreaterThanOrEqual(previous);
+      expect(weight).toBeLessThanOrEqual(1);
+      previous = weight;
+    }
+    expect(settleFocusWeights(from, 3, 1).get(3)).toBe(1);
+  });
+
   it('brings the incoming card into view while the outgoing card returns', () => {
     const from = new Map([[1, 1]]);
     expect([...settleFocusAlignments(from, new Map(), 3, 0, 0)]).toEqual([]);
     expect([...settleFocusAlignments(from, new Map(), 3, 0, 1)]).toEqual([[1, 1]]);
-    const crossing = settleFocusAlignments(from, new Map(), 3, 0.175, 1);
+    const crossing = settleFocusAlignments(from, new Map(), 3, FOCUS_ARRIVAL_AT / 2, 1);
     expect(crossing.get(1)).toBe(1);
     expect(crossing.get(3)).toBeCloseTo(0.5, 10);
-    expect([...settleFocusAlignments(from, new Map(), 3, 0.35, 1)]).toEqual([
+    expect([...settleFocusAlignments(from, new Map(), 3, FOCUS_ARRIVAL_AT, 1)]).toEqual([
       [1, 1],
       [3, 1],
     ]);
-    expect([...settleFocusAlignments(from, new Map(), 3, 0.43, 1)]).toEqual([
+    expect([...settleFocusAlignments(from, new Map(), 3, 0.32, 1)]).toEqual([
       [1, 1],
       [3, 1],
     ]);
-    expect([...settleFocusAlignments(from, new Map(), 3, 0.5, 1)]).toEqual([[3, 1]]);
+    const returning = settleFocusAlignments(from, new Map(), 3, 0.36, 1);
+    expect(returning.get(1)).toBeCloseTo(0.5, 10);
+    expect(returning.get(3)).toBe(1);
+    expect([...settleFocusAlignments(from, new Map(), 3, FOCUS_HANDOFF_AT, 1)]).toEqual([
+      [3, 1],
+    ]);
     expect([...settleFocusAlignments(from, new Map(), 3, 0.75, 1)]).toEqual([[3, 1]]);
   });
 
@@ -108,10 +135,12 @@ describe('focus interpolation', () => {
       [1, 0.6],
       [3, 0.2],
     ]);
-    const midway = settleFocusAlignments(from, alignments, 3, 0.175, 1);
+    const midway = settleFocusAlignments(from, alignments, 3, FOCUS_ARRIVAL_AT / 2, 1);
     expect(midway.get(1)).toBe(1);
     expect(midway.get(3)).toBeCloseTo(0.6, 10);
-    expect([...settleFocusAlignments(from, alignments, 3, 0.5, 1)]).toEqual([[3, 1]]);
+    expect([...settleFocusAlignments(from, alignments, 3, FOCUS_HANDOFF_AT, 1)]).toEqual([
+      [3, 1],
+    ]);
   });
 
   it('moves a card around the ring toward the current view', () => {

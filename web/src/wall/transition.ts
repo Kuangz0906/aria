@@ -4,7 +4,10 @@ import type { WallPose } from './layout.ts';
 export const FOCUS_TRANSITION_MS = 520;
 export const FOCUS_ALIGNMENT_RAMP_MS = 90;
 export const FOCUS_HANDOFF_WEIGHT = 0.08;
+export const FOCUS_HANDOFF_AT = 0.4;
+export const FOCUS_ARRIVAL_AT = 0.3;
 const WEIGHT_EPSILON = 0.0001;
+const FOCUS_RETURN_SPAN = 0.08;
 const TWO_PI = Math.PI * 2;
 
 export type FocusWeights = ReadonlyMap<number, number>;
@@ -18,6 +21,11 @@ function clamp01(value: number): number {
 function smoothstep(value: number): number {
   const amount = clamp01(value);
   return amount * amount * (3 - 2 * amount);
+}
+
+function easeOutCubic(value: number): number {
+  const remaining = 1 - clamp01(value);
+  return 1 - remaining * remaining * remaining;
 }
 
 export function focusTransitionProgress(
@@ -47,9 +55,10 @@ export function settleFocusWeights(
 ): Map<number, number> {
   const amount = clamp01(progress);
   const result = new Map<number, number>();
-  if (amount < 0.5) {
-    const remaining = 1 - smoothstep(amount / 0.5);
-    const incoming = FOCUS_HANDOFF_WEIGHT * smoothstep(amount / 0.5);
+  if (amount < FOCUS_HANDOFF_AT) {
+    const handoff = smoothstep(amount / FOCUS_HANDOFF_AT);
+    const remaining = 1 - handoff;
+    const incoming = FOCUS_HANDOFF_WEIGHT * handoff;
     for (const [index, value] of from) {
       const outgoing = clamp01(value) * remaining;
       const weight = index === targetIndex ? Math.max(outgoing, incoming) : outgoing;
@@ -62,7 +71,8 @@ export function settleFocusWeights(
   }
   const entered =
     FOCUS_HANDOFF_WEIGHT +
-    (1 - FOCUS_HANDOFF_WEIGHT) * smoothstep((amount - 0.5) / 0.5);
+    (1 - FOCUS_HANDOFF_WEIGHT) *
+      easeOutCubic((amount - FOCUS_HANDOFF_AT) / (1 - FOCUS_HANDOFF_AT));
   if (targetIndex !== null) {
     result.set(targetIndex, entered);
   }
@@ -79,7 +89,7 @@ export function focusAlignmentRampAt(
 }
 
 export function focusArrivalAt(progress: number): number {
-  return smoothstep(clamp01(progress) / 0.35);
+  return smoothstep(clamp01(progress) / FOCUS_ARRIVAL_AT);
 }
 
 export function settleFocusAlignments(
@@ -92,7 +102,8 @@ export function settleFocusAlignments(
   const amount = clamp01(progress);
   const strength = clamp01(ramp);
   const result = new Map<number, number>();
-  const returnAmount = 1 - smoothstep((amount - 0.43) / 0.07);
+  const returnStart = FOCUS_HANDOFF_AT - FOCUS_RETURN_SPAN;
+  const returnAmount = 1 - smoothstep((amount - returnStart) / FOCUS_RETURN_SPAN);
   for (const index of from.keys()) {
     if (index === targetIndex) continue;
     const initial = clamp01(fromAlignments.get(index) ?? 0);

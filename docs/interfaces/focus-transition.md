@@ -1,6 +1,6 @@
 # S43 切歌动画
 
-实现契约（2026-12-22，经联合评审优化）。换焦点时只沿最短方向旋转墙面一次，520ms 内归位。前半段旧焦点缩小并沿环面回到墙位，新焦点以接近原尺寸滑入焦点位；交接后只放大新焦点。任一时刻只保留一枚轮廓，避免两张放大卡叠在一起。点击卡片不再触发墙面波纹。
+实现契约（2026-12-22，经联合评审优化）。换焦点时只沿最短方向旋转墙面一次，520ms 内归位。前半段旧焦点缩小并沿环面回到墙位，新焦点更早以接近原尺寸滑入焦点位；交接后立即用缓出曲线把新焦点弹出到放大态。任一时刻只保留一枚轮廓，避免两张放大卡叠在一起。点击卡片不再触发墙面波纹。
 
 ## 纯函数过渡（`web/src/wall/transition.ts`）
 
@@ -8,6 +8,8 @@
 export const FOCUS_TRANSITION_MS = 520;
 export const FOCUS_ALIGNMENT_RAMP_MS = 90;
 export const FOCUS_HANDOFF_WEIGHT = 0.08;
+export const FOCUS_HANDOFF_AT = 0.4;
+export const FOCUS_ARRIVAL_AT = 0.3;
 export type FocusWeights = ReadonlyMap<number, number>;
 export type FocusAlignments = ReadonlyMap<number, number>;
 
@@ -39,8 +41,8 @@ export function focusHeightOffsetAt(rowY: number, weight: number): number;
 
 - 默认时长 `520ms`，低于 600ms 失败线。进度先夹在 `[0, 1]`，再用三次缓入缓出 `4p³`（前半）与 `1 - (-2p+2)³/2`（后半）；0 时为 0，0.5 时为 0.5，1 时为 1。
 - `focusAngleAt` 沿 `[-π, π]` 的最短角差插值；返回未归一化的连续角度，避免跨越 0/2π 时倒转整圈。`progress=0/1` 精确返回起止角。
-- `settleFocusWeights` 前半段让旧权重降到 0，同时只让新卡升到 `FOCUS_HANDOFF_WEIGHT=0.08`；中点及后半段由新卡从 0.08 升到 1。这样真正显著放大的始终只有一张，同时任一帧都有非零焦点权重，不再出现中点空档。低于 `0.0001` 的残留不写入结果，传入 Map 不变。
-- `settleFocusAlignments` 独立控制位置：新卡在进度 0.35 前到达焦点视角，`FOCUS_ALIGNMENT_RAMP_MS=90` 内把旧卡稳定在当前视角；旧卡在交接前的最后 7% 进度沿环面返回墙位。中断时从上一帧的权重和对齐强度续接，不跳回起点。
+- `settleFocusWeights` 在进度 `FOCUS_HANDOFF_AT=0.4` 前让旧权重平滑降到 0，同时只让新卡升到 `FOCUS_HANDOFF_WEIGHT=0.08`。交接后新卡以缓出三次曲线 `1-(1-u)³`（`u=(progress-0.4)/0.6`）从 0.08 弹到 1，不超调；进度 0.5 时权重约为 0.468，缩放已到 1.37 倍，避免放大全部堆在动画尾部。真正显著放大的始终只有一张，同时任一帧都有非零焦点权重。低于 `0.0001` 的残留不写入结果，传入 Map 不变。
+- `settleFocusAlignments` 独立控制位置：新卡在进度 `FOCUS_ARRIVAL_AT=0.3` 前到达焦点视角，`FOCUS_ALIGNMENT_RAMP_MS=90` 内把旧卡稳定在当前视角；旧卡在交接前的最后 8% 进度沿环面返回墙位，因此交接时新卡已居中并准备弹出。中断时从上一帧的权重和对齐强度续接，不跳回起点。
 - 权重为 0 时缩放 1、前移 0；权重为 1 时缩放 `FOCUS_SCALE`、前移 `FOCUS_ADVANCE`。纵向偏移取 `max(weight, alignment)`，让新卡到达焦点位时已完成上下归位，避免它在接管轮廓的瞬间被视口上、下缘裁切。系统启用“减少动态效果”时直接落终态。
 
 ## 卡片几何与附属层
@@ -59,6 +61,6 @@ export function focusHeightOffsetAt(rowY: number, weight: number): number;
 
 ## 验证契约
 
-- 单元：`transition.test.ts` 覆盖时长、进度夹取、缓动端点/中点/单调、最短角插值、非零交接权重、旧卡回墙与新卡入位、打断续接及环面对齐。
+- 单元：`transition.test.ts` 覆盖时长、进度夹取、缓动端点/中点/单调、最短角插值、非零交接权重、交接后的快速无超调弹出、旧卡回墙与新卡入位、打断续接及环面对齐。
 - 实机：`verify.mjs app --scenario focus-animation` 在真实 Chrome 的 2000 卡片墙上先做一次 180° 对面跳转，再连切 20 次；逐帧断言 `focusVisible` 与单轮廓均无失败、每次收敛且不超过 600ms、帧率不低于 55 FPS。随后验证五次连续打断和减少动态效果，并写出六帧联系表 `artifacts/focus-animation.png`。
 - 单次归位：`wall-roam.mjs` 在真实拖拽、滚轮、点击和弱动态路径上验证唯一的焦点事件与 520ms 收敛；点击另一张卡后还要求 `transitionRuns=1`、方向连续且停稳后不再变化。
