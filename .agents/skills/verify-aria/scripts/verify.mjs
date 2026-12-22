@@ -1397,12 +1397,14 @@ async function runPlaybar() {
     volumeMute: null,
     autoNext: [],
     roamWhilePlaying: null,
+    retryAfterRoam: null,
     fixturePlaybarCount: null,
     consoleErrors: [],
     evidence: ['artifacts/playbar.png'],
     evidenceExists: false,
   };
   let session = null;
+  let expectedRetryFailureUrl = null;
   try {
     session = await openDev();
     const { page } = session;
@@ -1410,6 +1412,14 @@ async function runPlaybar() {
       if (message.type() !== 'error') return;
       const url = message.location()?.url ?? '';
       if (isClickNoise(message.text(), url)) return;
+      if (
+        expectedRetryFailureUrl !== null &&
+        url === expectedRetryFailureUrl &&
+        message.text().includes('502')
+      ) {
+        expectedRetryFailureUrl = null;
+        return;
+      }
       result.consoleErrors.push(`${message.text()} ${url}`);
     });
     page.on('pageerror', (error) => result.consoleErrors.push(error.message));
@@ -1420,6 +1430,7 @@ async function runPlaybar() {
       buildToneWavDataUrl(PLAYBAR_TONES_HZ[index], PLAYBAR_TONE_SECONDS),
     );
     const streamRequests = [];
+    let failNextStream = false;
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.route('**/api/library', async (route) => {
       const request = route.request();
@@ -1454,6 +1465,16 @@ async function runPlaybar() {
           status: 422,
           contentType: 'application/json',
           body: JSON.stringify({ error: { kind: 'unplayable', message: '该歌曲不可播放' } }),
+        });
+        return;
+      }
+      if (failNextStream) {
+        failNextStream = false;
+        expectedRetryFailureUrl = url.href;
+        await route.fulfill({
+          status: 502,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { kind: 'other', message: '验证重试' } }),
         });
         return;
       }
@@ -2055,6 +2076,97 @@ async function runPlaybar() {
       stillPlaying: laterRoam.audio !== null && laterRoam.audio.paused === false,
     };
 
+    // A failed load can be retried with the same track id. That new loading
+    // attempt must focus the track again even after the user roamed elsewhere.
+    const retryTrack = stubTracks[4];
+    const retryIndex = 4;
+    const requestsBeforeRetry = streamRequests.length;
+    failNextStream = true;
+    await page.locator('button[aria-label="下一首"]').click();
+    await page.waitForFunction(
+      (expectedIndex) => {
+        const wall = globalThis.window.__wallProbe;
+        const notice = document.querySelector('.wall-notice');
+        const toggle = document.querySelector('.playbar__btn--primary');
+        return (
+          wall !== undefined &&
+          wall.focusIndex === expectedIndex &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1 &&
+          wall.focusVisible === true &&
+          notice?.textContent === '取流失败，请稍后重试' &&
+          toggle?.getAttribute('aria-label') === '播放'
+        );
+      },
+      retryIndex,
+      { timeout: 6000, polling: 25 },
+    );
+    const failedRetry = await readPlaybarSnapshot(page);
+    await page.mouse.move(960, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) {
+      await page.mouse.move(960 - step * 60, 400);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+    await page.waitForFunction(
+      (failedIndex) => {
+        const wall = globalThis.window.__wallProbe;
+        return (
+          wall !== undefined &&
+          wall.focusIndex !== failedIndex &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1 &&
+          wall.focusOutlined === true &&
+          wall.focusVisible === true
+        );
+      },
+      retryIndex,
+      { timeout: 6000, polling: 25 },
+    );
+    const roamedAfterFailure = await readPlaybarSnapshot(page);
+    await page.locator('button[aria-label="播放"]').click();
+    await page.waitForFunction(
+      ({ expectedIndex, expectedTitle }) => {
+        const wall = globalThis.window.__wallProbe;
+        const audio = document.querySelector('audio[data-mfr-audio]');
+        const toggle = document.querySelector('.playbar__btn--primary');
+        return (
+          wall !== undefined &&
+          wall.focusIndex === expectedIndex &&
+          wall.transitioning === false &&
+          wall.transitionProgress === 1 &&
+          wall.focusVisible === true &&
+          audio instanceof HTMLAudioElement &&
+          audio.paused === false &&
+          audio.currentTime > 0.02 &&
+          toggle?.getAttribute('aria-label') === '暂停' &&
+          document.querySelector('.playbar__title')?.textContent === expectedTitle
+        );
+      },
+      { expectedIndex: retryIndex, expectedTitle: retryTrack.name },
+      { timeout: 6000, polling: 25 },
+    );
+    const retriedAfterRoam = await readPlaybarSnapshot(page);
+    result.retryAfterRoam = {
+      trackId: retryTrack.id,
+      failedFocusIndex: failedRetry.focusIndex,
+      failedToggleLabel: failedRetry.toggleLabel,
+      roamedIndex: roamedAfterFailure.focusIndex,
+      restoredIndex: retriedAfterRoam.focusIndex,
+      restoredTitle: retriedAfterRoam.title,
+      requestIds: streamRequests.slice(requestsBeforeRetry).map((entry) => entry.trackId),
+      focusRestored:
+        failedRetry.focusIndex === retryIndex &&
+        roamedAfterFailure.focusIndex !== retryIndex &&
+        retriedAfterRoam.focusIndex === retryIndex &&
+        retriedAfterRoam.focusProbeTitle === retryTrack.name,
+      playingAfterRetry:
+        retriedAfterRoam.audio !== null &&
+        retriedAfterRoam.audio.paused === false &&
+        retriedAfterRoam.audio.currentTime > 0.02,
+    };
+
     // fixture view must not render the playbar (fixture covers intentionally include broken URLs)
     const mainConsoleErrors = result.consoleErrors.slice();
     await page.goto(`${WEB_URL}?fixture=2000`, { waitUntil: 'commit' });
@@ -2119,6 +2231,10 @@ async function runPlaybar() {
       result.roamWhilePlaying?.stillPlaying === true &&
       result.roamWhilePlaying?.timelineAdvancedMs !== null &&
       result.roamWhilePlaying.timelineAdvancedMs >= 500 &&
+      result.retryAfterRoam?.focusRestored === true &&
+      result.retryAfterRoam?.playingAfterRetry === true &&
+      result.retryAfterRoam?.requestIds.length === 2 &&
+      result.retryAfterRoam.requestIds.every((trackId) => trackId === retryTrack.id) &&
       result.fixturePlaybarCount === 0 &&
       result.consoleErrors.length === 0 &&
       existsSync(playbarScreenshotPath);

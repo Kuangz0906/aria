@@ -148,7 +148,7 @@ export function createPlaybackController(options?: {
 - `visibleTracks` 变化时调用 `controller.setScope(visibleTracks)`；点选可播放卡仍调用 `controller.play(pick.track.id)`，不可播放卡仍只提示。
 - 监听 `PLAYBACK_STATE_EVENT`：
   - `status === 'failed'` 且 `message` 非空 → 显示 `.wall-notice`；其余状态（含 `paused`）清掉提示。
-  - `trackId` 非空且 `status !== 'failed'` 时，只有该 `trackId` 与上一次同步的曲目不同才继续：若 `visibleTracks` 中存在该曲目且 `window.__wallProbe.focusIndex` 不等于其索引，调用 `probe.setFocus(index)`。因此上一首/下一首、自动下一首和首次起播会让墙随之转动，而同一曲目的 `timeupdate`、暂停、seek、音量或队列位置快照不会把用户拖拽/滚轮漫游后的焦点抢回正在播放的卡；点击切换时墙已在点选时聚焦，`loading/playing` 快照因索引相同跳过重复转动。
+  - `trackId` 非空且 `status !== 'failed'` 时，只有该 `trackId` 与上一次同步的曲目不同，或收到新的 `loading` 事件才继续：若 `visibleTracks` 中存在该曲目且 `window.__wallProbe.focusIndex` 不等于其索引，调用 `probe.setFocus(index)`。因此上一首/下一首、自动下一首、首次起播以及失败后的原曲重试会让墙随之转动，而同一曲目的 `timeupdate`、暂停/恢复、seek、音量或队列位置快照不会把用户拖拽/滚轮漫游后的焦点抢回正在播放的卡；点击切换时墙已在点选时聚焦，`loading/playing` 快照因索引相同跳过重复转动。
 - `FocusBar` 保留焦点歌名/歌手显示，进度改为读取 `playback:state` 的 `positionMs / durationMs`：填充宽度与 `aria-valuenow` 为百分比（`durationMs > 0` 时 `Math.round(positionMs / durationMs * 100)`，夹在 0–100；否则 0）。样式保持现有白色玻璃细条。
 - 渲染：普通视图且 `visibleTracks.length > 0` 时渲染 `<PlayBar controller={controller} tracks={visibleTracks} />`；`?fixture=2000` 视图不渲染播放条。
 

@@ -50,7 +50,7 @@ export function decayRoamVelocity(velocity: number, dtSeconds: number): {
 
 ## 播放同步（`web/src/App.tsx`）
 
-- `onPlaybackState` 保存 `syncedPlaybackTrackRef`：只有非 `failed` 事件的 `trackId` 与上次不同（新曲目开始加载/播放）时才调用 `probe.setFocus(index)`；`trackId === null` 清空记录。`timeupdate`、暂停/恢复、试听跳转、音量/静音与队列位置变化不再把用户刚滑动到的焦点拉回正在播放的卡。上一首/下一首、自动下一首和首次起播仍会让墙转到新曲目。
+- `onPlaybackState` 保存 `syncedPlaybackTrackRef`：非 `failed` 事件的 `trackId` 与上次不同，或收到新的 `loading` 请求（包括同曲失败后的重试）时调用 `probe.setFocus(index)`；`trackId === null` 清空记录。`timeupdate`、暂停/恢复、试听跳转、音量/静音与队列位置变化不再把用户刚滑动到的焦点拉回正在播放的卡。上一首/下一首、自动下一首、首次起播与重试仍会让墙转到对应曲目。
 - 点击卡片的路径仍是 `pointerup → setFocusAt → onPick → controller.play`；因为焦点在抬起时已切到目标曲目，随后的 `loading/playing` 快照的 `focusIndex` 检查会跳过重复转动。
 
 ## 验证契约
