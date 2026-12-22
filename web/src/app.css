@@ -213,7 +213,8 @@ body {
   z-index: 10;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 16px;
   min-height: 56px;
   padding: 10px 20px;
   border: 1px solid var(--line);
@@ -228,6 +229,7 @@ body {
 
 .topbar-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 14px;
 }

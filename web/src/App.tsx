@@ -9,6 +9,7 @@ import { BottomDock } from './ui/bottomdock/BottomDock.tsx';
 import { PlaylistDrawer } from './ui/playlist/PlaylistDrawer.tsx';
 import { PlaylistEntry } from './ui/playlist/PlaylistEntry.tsx';
 import { attachLoginAutoOpen } from './ui/playlist/autoOpen.ts';
+import { LibraryControls } from './ui/topbar/LibraryControls.tsx';
 import { FocusBar } from './ui/focusbar/FocusBar.tsx';
 import { PlayBar } from './ui/playbar/PlayBar.tsx';
 import { useCoverAccent } from './ui/playbar/useCoverAccent.ts';
@@ -243,6 +244,7 @@ export function App() {
       )}
       {!wallFixture && (
         <header className="topbar">
+          <LibraryControls />
           <div className="topbar-actions">
             <PlaylistEntry />
             <AccountEntry onOpen={() => setAccountPageOpen(true)} />
