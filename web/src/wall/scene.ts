@@ -10,11 +10,18 @@ import { planCoverLoads, viewAngleFromRotation, wrapAngle } from './load-queue.t
 import { pickInstance } from './pick.ts';
 import type { WallPick } from './pick.ts';
 import {
-  decayRoamVelocity,
+  ROAM_FOCUS_RAMP_MS,
+  ROAM_FOCUS_START_COLUMNS,
+  ROAM_FOCUS_START_COLUMNS_PER_SECOND,
+  ROAM_SPRING_OMEGA,
+  clampRoamVelocity,
   dragExceededThreshold,
   dragRotationDelta,
+  predictedRoamColumns,
   releaseColumnVelocity,
+  roamFocusWeight,
   roamRadiansPerPixel,
+  stepRoamSpring,
   wheelAxisPixels,
   wheelColumnVelocity,
 } from './roam.ts';
@@ -66,6 +73,10 @@ export interface WallProbe {
   transitionProgress: number;
   transitionMs: number;
   focusVisible: boolean;
+  roamPhase: 'idle' | 'drag' | 'settling';
+  roamTargetIndex: number | null;
+  roamFocusWeight: number;
+  roamVelocity: number;
   setAngle: (degrees: number) => void;
   setTracks: (tracks: readonly WallTrack[]) => void;
   dispose: () => void;
@@ -206,9 +217,19 @@ export function mountWall(
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let focusWeights: FocusWeights = new Map();
   let focusBrightnessAngle = 0;
-  let roamVelocity = 0;
   let roamActive = false;
   let wheelLastAt = 0;
+  let labelsDirty = false;
+  let roamSpring: {
+    targetIndex: number;
+    targetRotation: number;
+    offsetColumns: number;
+    velocity: number;
+    focusStartedAt: number | null;
+    focusWeight: number;
+    motionSettled: boolean;
+    lastStepAt: number;
+  } | null = null;
   let gesture: {
     pointerId: number;
     pointerType: string;
@@ -333,6 +354,7 @@ export function mountWall(
 
   function updateLabels(): void {
     if (disposed) return;
+    labelsDirty = false;
     probe.labelCount = labels.update({
       layout,
       camera,
@@ -413,22 +435,26 @@ export function mountWall(
   }
 
   function stopRoamMotion(): void {
-    roamVelocity = 0;
+    roamSpring = null;
     wheelLastAt = 0;
+    probe.roamPhase = 'idle';
+    probe.roamTargetIndex = null;
+    probe.roamFocusWeight = 0;
+    probe.roamVelocity = 0;
   }
 
   function beginRoam(): void {
     roamActive = true;
-    roamVelocity = 0;
-    wheelLastAt = 0;
+    stopRoamMotion();
+    probe.roamPhase = 'drag';
     focusTransition = null;
     probe.transitioning = false;
     probe.transitionProgress = 1;
     applyFocusGeometry(new Map(), cards.group.rotation.y);
-    updateLabels();
+    labelsDirty = true;
   }
 
-  function applyRoamRotation(deltaRadians: number): void {
+  function applyRoamRotation(deltaRadians: number, syncLabels = true): void {
     if (deltaRadians === 0) return;
     if (focusTransition !== null) {
       focusTransition = null;
@@ -437,21 +463,115 @@ export function mountWall(
     }
     cards.group.rotation.y += deltaRadians;
     applyRotationToUi(cards.group.rotation.y);
-    if (roamActive) {
+    if (roamActive && (focusWeights.size > 0 || probe.focusOutlined)) {
       applyFocusGeometry(new Map(), cards.group.rotation.y);
     }
-    updateLabels();
+    labelsDirty = true;
+    if (syncLabels) updateLabels();
   }
 
-  function settleRoam(): void {
+  function settleRoamImmediately(): void {
     if (!roamActive) return;
-    roamActive = false;
     stopRoamMotion();
-    const rotation = wrapAngle(cards.group.rotation.y);
-    cards.group.rotation.y = rotation;
-    focusBrightnessAngle = rotation;
-    applyRotationToUi(rotation);
-    setFocusAt(nearestFocusIndex(rotation), true, true);
+    roamActive = false;
+    const rotation = cards.group.rotation.y;
+    const index = nearestFocusIndex(rotation);
+    const pose = layout.poses[index];
+    const valid = trackCount > 0 && pose !== undefined && !pose.fill && pose.track !== null;
+    const target = valid ? rotation + shortestAngleDelta(rotation, pose.angle) : rotation;
+    cards.group.rotation.y = wrapAngle(target);
+    setFocusAt(index, false, false);
+  }
+
+  function beginMagneticSettle(velocityColumns: number, now: number): void {
+    const rotation = cards.group.rotation.y;
+    const speed = clampRoamVelocity(velocityColumns);
+    const predictedRotation =
+      rotation + predictedRoamColumns(0, speed, ROAM_SPRING_OMEGA) * layout.angularStep;
+    const targetIndex = nearestFocusIndex(predictedRotation);
+    const pose = layout.poses[targetIndex];
+    const targetRotation = rotation + shortestAngleDelta(rotation, pose?.angle ?? rotation);
+    const offsetColumns = (rotation - targetRotation) / layout.angularStep;
+    const focusStartsNow =
+      Math.abs(offsetColumns) <= ROAM_FOCUS_START_COLUMNS ||
+      Math.abs(speed) <= ROAM_FOCUS_START_COLUMNS_PER_SECOND;
+    roamActive = true;
+    focusTransition = null;
+    probe.transitioning = false;
+    probe.transitionProgress = 1;
+    roamSpring = {
+      targetIndex,
+      targetRotation,
+      offsetColumns,
+      velocity: speed,
+      focusStartedAt: focusStartsNow ? now : null,
+      focusWeight: 0,
+      motionSettled: false,
+      lastStepAt: now,
+    };
+    probe.roamPhase = 'settling';
+    probe.roamTargetIndex = targetIndex;
+    probe.roamFocusWeight = 0;
+    probe.roamVelocity = speed;
+    applyFocusGeometry(new Map(), rotation);
+    labelsDirty = true;
+  }
+
+  function advanceRoamSpring(now: number): void {
+    const spring = roamSpring;
+    if (spring === null) return;
+    if (!spring.motionSettled) {
+      const elapsedMs = Math.min(Math.max(0, now - spring.lastStepAt), 100);
+      spring.lastStepAt = now;
+      const step = stepRoamSpring(
+        spring.offsetColumns,
+        spring.velocity,
+        elapsedMs / 1000,
+        ROAM_SPRING_OMEGA,
+      );
+      if (step.deltaColumns !== 0) {
+        cards.group.rotation.y += step.deltaColumns * layout.angularStep;
+        applyRotationToUi(cards.group.rotation.y);
+        labelsDirty = true;
+      }
+      spring.offsetColumns += step.deltaColumns;
+      spring.velocity = step.velocity;
+      if (step.settled) {
+        spring.offsetColumns = 0;
+        spring.velocity = 0;
+        spring.motionSettled = true;
+        cards.group.rotation.y = spring.targetRotation;
+        applyRotationToUi(spring.targetRotation);
+      }
+    }
+    if (
+      spring.focusStartedAt === null &&
+      (Math.abs(spring.offsetColumns) <= ROAM_FOCUS_START_COLUMNS ||
+        Math.abs(spring.velocity) <= ROAM_FOCUS_START_COLUMNS_PER_SECOND)
+    ) {
+      spring.focusStartedAt = now;
+    }
+    const weight =
+      spring.focusStartedAt === null
+        ? 0
+        : roamFocusWeight(now - spring.focusStartedAt, ROAM_FOCUS_RAMP_MS);
+    if (weight !== spring.focusWeight) {
+      spring.focusWeight = weight;
+      probe.roamFocusWeight = weight;
+      applyFocusGeometry(
+        weight > 0 ? new Map([[spring.targetIndex, weight]]) : new Map(),
+        cards.group.rotation.y,
+      );
+      labelsDirty = true;
+    }
+    probe.roamVelocity = spring.velocity;
+    if (spring.motionSettled && weight >= 1) {
+      const { targetIndex, targetRotation } = spring;
+      roamSpring = null;
+      roamActive = false;
+      cards.group.rotation.y = wrapAngle(targetRotation);
+      setFocusAt(targetIndex, false, false);
+    }
   }
 
   function setFocusAt(index: number, turn = true, animate = turn): void {
@@ -651,6 +771,10 @@ export function mountWall(
     transitionProgress: 1,
     transitionMs: 0,
     focusVisible: false,
+    roamPhase: 'idle',
+    roamTargetIndex: null,
+    roamFocusWeight: 0,
+    roamVelocity: 0,
     setAngle(degrees: number) {
       stopRoamMotion();
       roamActive = false;
@@ -744,7 +868,14 @@ export function mountWall(
 
   function onPointerDown(event: PointerEvent): void {
     if (!event.isPrimary || event.button !== 0 || gesture !== null) return;
+    const hadRoam = roamActive || roamSpring !== null;
     stopRoamMotion();
+    if (hadRoam) {
+      roamActive = true;
+      probe.roamPhase = 'drag';
+      applyFocusGeometry(new Map(), cards.group.rotation.y);
+      updateLabels();
+    }
     const now = performance.now();
     gesture = {
       pointerId: event.pointerId,
@@ -771,22 +902,31 @@ export function mountWall(
     }
     renderer.domElement.style.cursor = '';
     if (active.dragging) {
-      if (cancelled || reducedMotion) {
-        settleRoam();
+      if (reducedMotion) {
+        settleRoamImmediately();
+        return;
+      }
+      if (cancelled) {
+        beginMagneticSettle(0, now);
         return;
       }
       active.samples.push({ x: clientX, at: now });
       const width = renderer.domElement.clientWidth || window.innerWidth;
-      roamVelocity = releaseColumnVelocity(active.samples, width, now);
-      if (roamVelocity === 0) settleRoam();
+      beginMagneticSettle(releaseColumnVelocity(active.samples, width, now), now);
       return;
     }
     if (cancelled) {
-      if (roamActive && roamVelocity === 0) settleRoam();
+      if (roamActive) {
+        if (reducedMotion) settleRoamImmediately();
+        else beginMagneticSettle(0, now);
+      }
       return;
     }
     const picked = pickCardAt(clientX, clientY);
-    if (!picked && roamActive && roamVelocity === 0) settleRoam();
+    if (!picked && roamActive) {
+      if (reducedMotion) settleRoamImmediately();
+      else beginMagneticSettle(0, now);
+    }
   }
 
   function onPointerMove(event: PointerEvent): void {
@@ -811,7 +951,7 @@ export function mountWall(
     }
     const step = event.clientX - active.lastX;
     if (step !== 0) {
-      applyRoamRotation(dragRotationDelta(step, currentRoamSensitivity()));
+      applyRoamRotation(dragRotationDelta(step, currentRoamSensitivity()), false);
     }
     active.lastX = event.clientX;
     active.samples.push({ x: event.clientX, at: now });
@@ -833,17 +973,24 @@ export function mountWall(
     const sensitivity = currentRoamSensitivity();
     if (sensitivity === 0) return;
     event.preventDefault();
+    const now = performance.now();
+    const previousVelocity = roamSpring?.velocity ?? 0;
     if (!roamActive) beginRoam();
-    applyRoamRotation(pixels * sensitivity);
+    else if (roamSpring !== null) {
+      roamSpring = null;
+      probe.roamPhase = 'drag';
+      probe.roamTargetIndex = null;
+      probe.roamFocusWeight = 0;
+    }
+    applyRoamRotation(pixels * sensitivity, false);
     if (reducedMotion) {
-      settleRoam();
+      settleRoamImmediately();
       return;
     }
-    const now = performance.now();
     const elapsedMs = wheelLastAt === 0 ? 32 : Math.min(100, Math.max(4, now - wheelLastAt));
     wheelLastAt = now;
     const width = renderer.domElement.clientWidth || window.innerWidth;
-    roamVelocity = wheelColumnVelocity(roamVelocity, pixels, elapsedMs, width);
+    beginMagneticSettle(wheelColumnVelocity(previousVelocity, pixels, elapsedMs, width), now);
   }
 
   rebuildTracks(initialTracks, true);
@@ -859,19 +1006,9 @@ export function mountWall(
     const now = performance.now();
     const deltaMs = Math.min(Math.max(0, now - lastFrameAt), 100);
     lastFrameAt = now;
-    if (gesture?.dragging !== true) {
-      if (roamVelocity !== 0) {
-        const step = decayRoamVelocity(roamVelocity, deltaMs / 1000);
-        roamVelocity = step.velocity;
-        if (step.deltaColumns !== 0) {
-          applyRoamRotation(step.deltaColumns * layout.angularStep);
-        }
-        if (roamVelocity === 0) settleRoam();
-      } else if (roamActive && gesture === null && now - wheelLastAt >= 120) {
-        settleRoam();
-      }
-    }
+    if (roamSpring !== null) advanceRoamSpring(now);
     advanceFocusTransition(now);
+    if (labelsDirty) updateLabels();
     let opacityChanged = false;
     for (const index of loaded) {
       if (atlas.uvScale[index * 2] === 0) continue;

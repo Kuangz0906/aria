@@ -1,8 +1,13 @@
 export const DRAG_THRESHOLD_PX = 5;
 export const ROAM_COLUMNS_PER_VIEWPORT = 6;
-export const ROAM_DECAY_SECONDS = 0.18;
 export const ROAM_STOP_COLUMNS_PER_SECOND = 0.08;
-export const ROAM_MAX_COLUMNS_PER_SECOND = 12;
+export const ROAM_MAX_COLUMNS_PER_SECOND = 16;
+export const ROAM_SPRING_OMEGA = 7.5;
+export const ROAM_SPRING_STOP_COLUMNS = 0.004;
+export const ROAM_SPRING_STOP_COLUMNS_PER_SECOND = 0.05;
+export const ROAM_FOCUS_START_COLUMNS = 0.55;
+export const ROAM_FOCUS_START_COLUMNS_PER_SECOND = 0.9;
+export const ROAM_FOCUS_RAMP_MS = 280;
 export const WHEEL_LINE_PX = 16;
 export const WHEEL_PAGE_PX = 800;
 export const RELEASE_WINDOW_MS = 90;
@@ -12,9 +17,10 @@ export interface RoamSample {
   at: number;
 }
 
-export interface RoamStep {
+export interface RoamSpringStep {
   deltaColumns: number;
   velocity: number;
+  settled: boolean;
 }
 
 export function dragExceededThreshold(
@@ -72,12 +78,27 @@ export function releaseColumnVelocity(
 ): number {
   const recent = samples.filter((sample) => sample.at >= now - windowMs && sample.at <= now);
   if (recent.length < 2) return 0;
-  const first = recent[0];
-  const last = recent[recent.length - 1];
-  const elapsedMs = last.at - first.at;
-  if (elapsedMs <= 0) return 0;
-  const columns = -columnsFromPixels(last.x - first.x, viewportWidth);
-  return clampRoamVelocity(columns / (elapsedMs / 1000));
+  const origin = recent[0].at;
+  let count = 0;
+  let sumT = 0;
+  let sumX = 0;
+  let sumTT = 0;
+  let sumTX = 0;
+  for (const sample of recent) {
+    if (!Number.isFinite(sample.x) || !Number.isFinite(sample.at)) continue;
+    const t = sample.at - origin;
+    count += 1;
+    sumT += t;
+    sumX += sample.x;
+    sumTT += t * t;
+    sumTX += t * sample.x;
+  }
+  if (count < 2) return 0;
+  const denominator = count * sumTT - sumT * sumT;
+  if (denominator <= 0) return 0;
+  const pixelsPerMs = (count * sumTX - sumT * sumX) / denominator;
+  const columnsPerSecond = -columnsFromPixels(pixelsPerMs * 1000, viewportWidth);
+  return clampRoamVelocity(columnsPerSecond);
 }
 
 export function wheelColumnVelocity(
@@ -91,22 +112,65 @@ export function wheelColumnVelocity(
   return clampRoamVelocity(previous * 0.5 + instant * 0.5);
 }
 
-export function decayRoamVelocity(
+export function predictedRoamColumns(
+  positionColumns: number,
+  velocity: number,
+  omega = ROAM_SPRING_OMEGA,
+): number {
+  if (!Number.isFinite(positionColumns)) return 0;
+  if (!Number.isFinite(velocity) || velocity === 0) return positionColumns;
+  if (!Number.isFinite(omega) || omega <= 0) return positionColumns;
+  return positionColumns + velocity / omega;
+}
+
+export function stepRoamSpring(
+  offsetColumns: number,
   velocity: number,
   dtSeconds: number,
-  decaySeconds = ROAM_DECAY_SECONDS,
-): RoamStep {
-  if (!Number.isFinite(velocity) || Math.abs(velocity) < ROAM_STOP_COLUMNS_PER_SECOND) {
-    return { deltaColumns: 0, velocity: 0 };
+  omega = ROAM_SPRING_OMEGA,
+): RoamSpringStep {
+  const offset = Number.isFinite(offsetColumns) ? offsetColumns : 0;
+  const initialVelocity = Number.isFinite(velocity) ? velocity : 0;
+  const toTarget = offset === 0 ? 0 : -offset;
+  if (!Number.isFinite(omega) || omega <= 0) {
+    return { deltaColumns: toTarget, velocity: 0, settled: true };
+  }
+  if (
+    Math.abs(offset) <= ROAM_SPRING_STOP_COLUMNS &&
+    Math.abs(initialVelocity) <= ROAM_SPRING_STOP_COLUMNS_PER_SECOND
+  ) {
+    return { deltaColumns: toTarget, velocity: 0, settled: true };
   }
   if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) {
-    return { deltaColumns: 0, velocity };
+    return { deltaColumns: 0, velocity: initialVelocity, settled: false };
   }
-  const factor = Math.exp(-dtSeconds / decaySeconds);
-  const nextVelocity = velocity * factor;
-  const deltaColumns = velocity * decaySeconds * (1 - factor);
-  if (Math.abs(nextVelocity) < ROAM_STOP_COLUMNS_PER_SECOND) {
-    return { deltaColumns, velocity: 0 };
+  const decay = Math.exp(-omega * dtSeconds);
+  if (!Number.isFinite(decay) || decay === 0) {
+    return { deltaColumns: toTarget, velocity: 0, settled: true };
   }
-  return { deltaColumns, velocity: nextVelocity };
+  const slope = initialVelocity + omega * offset;
+  const nextOffset = (offset + slope * dtSeconds) * decay;
+  const nextVelocity = (initialVelocity - omega * slope * dtSeconds) * decay;
+  if (
+    Math.abs(nextOffset) <= ROAM_SPRING_STOP_COLUMNS &&
+    Math.abs(nextVelocity) <= ROAM_SPRING_STOP_COLUMNS_PER_SECOND
+  ) {
+    return { deltaColumns: toTarget, velocity: 0, settled: true };
+  }
+  const deltaColumns = nextOffset - offset;
+  return {
+    deltaColumns: deltaColumns === 0 ? 0 : deltaColumns,
+    velocity: nextVelocity,
+    settled: false,
+  };
+}
+
+export function roamFocusWeight(
+  elapsedMs: number,
+  durationMs = ROAM_FOCUS_RAMP_MS,
+): number {
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return 0;
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return 1;
+  const amount = Math.min(1, elapsedMs / durationMs);
+  return amount * amount * (3 - 2 * amount);
 }
