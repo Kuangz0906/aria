@@ -130,13 +130,14 @@ export function createPlaybackController(options?: {
   - 封面：`.playbar__cover` 为 `<img>`（`src = coverSourceUrl(track.coverUrl, 'small')`，空串或加载失败时显示 `.playbar__cover--empty` 占位 `♪`）。
   - 信息：`.playbar__title` 显示歌名，`.playbar__artist` 显示歌手。
   - 控制按钮：`button[aria-label="上一首"]`、播放切换 `button[aria-label="播放"]` / `button[aria-label="暂停"]`（`playing` 或 `loading` 时显示 `暂停`，其余显示 `播放`）、`button[aria-label="下一首"]`。上一首/下一首在 `queueLength === 0` 时 `disabled`。
+  - 时间轴：`.playbar__timeline` 同时包含当前时间、进度条和总时长，默认 `opacity: 0`、`pointer-events: none`、`transform: translateY(3px)`；鼠标移入 `.playbar`、键盘焦点落在 `.playbar__progress` 上或正在拖动时，变为 `opacity: 1`、`pointer-events: auto`、`transform: translateY(0)`，以 180ms 过渡浮现；移出播放条且进度条没有键盘焦点时收起。全页只在播放条保留这一条播放进度，`.focusbar` 不再渲染进度条。
   - 进度：`.playbar__progress` 为 `role="slider"`、`aria-label="播放进度"`、`tabIndex=0`、`aria-valuemin=0`、`aria-valuemax=durationMs`、`aria-valuenow=displayMs`；内部 `.playbar__progress-fill`（宽度百分比）与 `.playbar__thumb`（位置百分比）。
   - 时间：`.playbar__time--current` 显示 `formatTime(displayMs)`，`.playbar__time--duration` 显示 `formatTime(durationMs)`；格式为 `mm:ss`（两位分钟与秒，分钟超过 59 时继续累加，如 `75:03`）。
   - 悬停/拖动时间：`.playbar__hover-time` 元素常驻 DOM，文本在悬停或拖动时为目标时间 `mm:ss`，否则为空；带 `data-visible="true"` 时可见。
   - 音量：`button[aria-label="静音"]` / `button[aria-label="取消静音"]`（`state.muted` 为真时显示取消静音），`input[type="range"].playbar__volume`（`aria-label="音量"`、`min=0`、`max=100`、`step=1`、值为 `Math.round(state.volume * 100)`）。
 - 交互：
   - 点击播放切换调用 `controller.toggle()`，上一首 `controller.previous()`，下一首 `controller.next()`，静音 `controller.toggleMute()`；音量滑块变化调用 `controller.setVolume(value / 100)`。
-  - 进度条指针按下：`setPointerCapture`，进入拖动；指针移动按 `(clientX - rect.left) / rect.width` 计算比例并夹在 `[0, 1]`，`displayMs = ratio * durationMs`，同时显示 `.playbar__hover-time` 文本；拖动期间不调用 `seek`。指针抬起时若在拖动中，调用 `controller.seek(displayMs)` 并结束拖动；`pointercancel` 只结束拖动不提交。`durationMs <= 0` 时忽略拖动。
+  - 进度条指针按下：`setPointerCapture`，进入拖动，播放条加 `playbar--timeline-active` 以在指针移出播放条时仍显示时间轴；指针移动按 `(clientX - rect.left) / rect.width` 计算比例并夹在 `[0, 1]`，`displayMs = ratio * durationMs`，同时显示 `.playbar__hover-time` 文本；拖动期间不调用 `seek`。指针抬起时若在拖动中，调用 `controller.seek(displayMs)` 并结束拖动；`pointercancel` 只结束拖动不提交。`durationMs <= 0` 时忽略拖动。
   - 指针移到进度条上未拖动时同样按位置更新 `.playbar__hover-time` 文本并显示；移出且未拖动时清空文本并隐藏。
   - 进度条键盘：`ArrowLeft` / `ArrowRight` 以 5 秒步长调用 `controller.seek`。
   - 拖动期间显示的当前时间与填充宽度用本地 `displayMs`，不被外部状态覆盖；结束后回到 `state.positionMs`。
@@ -149,11 +150,11 @@ export function createPlaybackController(options?: {
 - 监听 `PLAYBACK_STATE_EVENT`：
   - `status === 'failed'` 且 `message` 非空 → 显示 `.wall-notice`；其余状态（含 `paused`）清掉提示。
   - `trackId` 非空且 `status !== 'failed'` 时，只有该 `trackId` 与上一次同步的曲目不同才继续：若 `visibleTracks` 中存在该曲目且 `window.__wallProbe.focusIndex` 不等于其索引，调用 `probe.setFocus(index)`。因此上一首/下一首、自动下一首和首次起播会让墙随之转动，而同一曲目的 `timeupdate`、暂停、seek、音量或队列位置快照不会把用户拖拽/滚轮漫游后的焦点抢回正在播放的卡；点击切换时墙已在点选时聚焦，`loading/playing` 快照因索引相同跳过重复转动。
-- `FocusBar` 保留焦点歌名/歌手显示，进度改为读取 `playback:state` 的 `positionMs / durationMs`：填充宽度与 `aria-valuenow` 为百分比（`durationMs > 0` 时 `Math.round(positionMs / durationMs * 100)`，夹在 0–100；否则 0）。样式保持现有白色玻璃细条。
+- `FocusBar` 保留焦点歌名/歌手显示，不再订阅 `playback:state`，也不再渲染进度条；播放进度只在底部播放条呈现。
 - 渲染：普通视图且 `visibleTracks.length > 0` 时渲染 `<PlayBar controller={controller} tracks={visibleTracks} />`；`?fixture=2000` 视图不渲染播放条。
 
 ## 验证契约
 
 - 单元：`web/src/playback/queue.test.ts` 覆盖只保留可播放曲目、从所点曲目旋转、未命中/`null` 回退首首、`queueCurrent`、下一首/上一首、首尾循环、单曲队列与空队列；`web/src/playback/controller.test.ts` 覆盖 `play` 建队与起播、`next`/`previous` 循环并切换、暂停/继续、`ended` 自动下一首与末首回卷、`seek` 夹取与 `seeked` 校准、`timeupdate`/`durationchange` 进度、音量夹取与静音、`stop`/`dispose`、`isPlaybackState` 校验。S40 的 `audio.test.ts` 保持通过。
-- 实机：`verify.mjs app --scenario playbar` 在真实 Chrome 中走临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，假登录后以路由桩提供 5 首曲目（4 首可播放带彩色 data URL 封面 + 1 首不可播放）与每首不同频率的 12 秒 WAV 音调，真实鼠标点当前可见的第一张可播卡（5 行布局中索引 1 所在行；索引 0 的下排卡在 900 高视口下被底部播放条遮挡）开始播放，依次验证：播放条可见、标题/歌手与焦点卡及 `.focusbar__title` 一致、封面缩略图已加载；上一首/下一首切换曲目且焦点卡与播放条同步，首首上一首回卷到末首、末首下一首回到首首；暂停后 `<audio>.paused` 为真且按钮变为 `播放`，继续后恢复；悬停进度条显示对应 `mm:ss` 时间；拖动进度条后 `seeked` 事件在 200ms 内到达，`currentTime` 落到目标位置附近并继续前进，播放条当前时间与填充宽度更新；静音切换 `audio.muted` 与按钮标签，音量滑块设为 40 后 `audio.volume` 约为 0.4；把进度拖到曲尾等待自动下一首（末首时回卷到首首）且焦点卡同步；最后在音频播放中拖动墙面并在归位后等待 900ms，确认焦点停在漫游结果、不被后续 `timeupdate` 拉回播放曲目，期间音频继续前进；控制台无错误；写出 `artifacts/playbar.png`。
+- 实机：`verify.mjs app --scenario playbar` 在真实 Chrome 中走临时数据目录与 `MFR_DEV_FAKE_LOGIN=1`，假登录后以路由桩提供 5 首曲目（4 首可播放带彩色 data URL 封面 + 1 首不可播放）与每首不同频率的 12 秒 WAV 音调，真实鼠标点当前可见的第一张可播卡（5 行布局中索引 1 所在行；索引 0 的下排卡在 900 高视口下被底部播放条遮挡）开始播放，依次验证：播放条可见、标题/歌手与焦点卡及 `.focusbar__title` 一致、封面缩略图已加载；播放条默认 `timelineOpacity=0`、`pointerEvents=none`，鼠标移入播放条后为 `1/auto`，移开后回到 `0/none`，键盘聚焦进度条时为 `1/auto`；全页 `progressControlCount=1`，`.playbar__progress` 为 1，`.focusbar__progress` 为 0；上一首/下一首切换曲目且焦点卡与播放条同步，首首上一首回卷到末首、末首下一首回到首首；暂停后 `<audio>.paused` 为真且按钮变为 `播放`，继续后恢复；悬停进度条显示对应 `mm:ss` 时间；拖动进度条后 `seeked` 事件在 200ms 内到达，`currentTime` 落到目标位置附近并继续前进，播放条当前时间与填充宽度更新；静音切换 `audio.muted` 与按钮标签，音量滑块设为 40 后 `audio.volume` 约为 0.4；把进度拖到曲尾等待自动下一首（末首时回卷到首首）且焦点卡同步；最后在音频播放中拖动墙面并在归位后等待 900ms，确认焦点停在漫游结果、不被后续 `timeupdate` 拉回播放曲目，期间音频继续前进；控制台无错误；写出 `artifacts/playbar.png`。
 - 性能：指标为拖动提交到 `seeked` 事件（页面内捕获 `pointerup` 时间戳到 `<audio>` 的 `seeked` 事件），失败线 200ms；做多次拖动取 p95 与最大值。计划中的 `probe app --scenario seek` 命令行探针仍未实现，由验证脚本在页面内计时并在证据中注明；基线为 S40 的点选到出声 p95（423ms）。拖动期间不实时 seek，只在抬起时提交一次。

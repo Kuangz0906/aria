@@ -196,6 +196,20 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(3px);
+  transition:
+    opacity 180ms ease,
+    transform 180ms var(--ease);
+}
+
+.playbar:hover .playbar__timeline,
+.playbar:has(.playbar__progress:focus-visible) .playbar__timeline,
+.playbar--timeline-active .playbar__timeline {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 
 .playbar__time {

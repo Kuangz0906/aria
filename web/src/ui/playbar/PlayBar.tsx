@@ -222,7 +222,7 @@ export function PlayBar({ controller, tracks, accent = '' }: PlayBarProps) {
 
   return (
     <footer
-      className={`playbar${track === null ? ' playbar--idle' : ''}`}
+      className={`playbar${track === null ? ' playbar--idle' : ''}${dragMs !== null ? ' playbar--timeline-active' : ''}`}
       role="region"
       aria-label="播放条"
       style={accent === '' ? undefined : ({ '--cover-accent': accent } as ReactCSSProperties)}

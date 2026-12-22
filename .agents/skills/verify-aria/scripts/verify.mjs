@@ -1286,7 +1286,10 @@ async function readPlaybarSnapshot(page) {
     const next = document.querySelector('button[aria-label="下一首"]');
     const toggle = document.querySelector('.playbar__btn--primary');
     const region = document.querySelector('.playbar');
+    const timeline = document.querySelector('.playbar__timeline');
     const focusbar = document.querySelector('.focusbar');
+    const timelineStyle =
+      timeline instanceof HTMLElement ? globalThis.getComputedStyle(timeline) : null;
     const rectOf = (element) => {
       if (!(element instanceof HTMLElement)) return null;
       const rect = element.getBoundingClientRect();
@@ -1305,6 +1308,16 @@ async function readPlaybarSnapshot(page) {
       title: document.querySelector('.playbar__title')?.textContent ?? null,
       artist: document.querySelector('.playbar__artist')?.textContent ?? null,
       focusbarTitle: document.querySelector('.focusbar__title')?.textContent ?? null,
+      timelineOpacity: timelineStyle?.opacity ?? null,
+      timelinePointerEvents: timelineStyle?.pointerEvents ?? null,
+      timelineActive:
+        region instanceof HTMLElement &&
+        region.classList.contains('playbar--timeline-active'),
+      playbarProgressCount: document.querySelectorAll('.playbar__progress').length,
+      focusbarProgressCount: document.querySelectorAll('.focusbar__progress').length,
+      progressControlCount: document.querySelectorAll(
+        '[role="progressbar"], [role="slider"][aria-label="播放进度"], .playbar__progress',
+      ).length,
       focusIndex: probe?.focusIndex ?? null,
       focusProbeTitle: probe?.focusTitle ?? null,
       focusOutlined: probe?.focusOutlined ?? false,
@@ -1365,6 +1378,22 @@ async function readPlaybarSnapshot(page) {
   });
 }
 
+async function waitForPlaybarTimeline(page, visible, timeout = 1500) {
+  await page.waitForFunction(
+    (expected) => {
+      const timeline = document.querySelector('.playbar__timeline');
+      if (!(timeline instanceof HTMLElement)) return false;
+      const style = globalThis.getComputedStyle(timeline);
+      const opacity = Number.parseFloat(style.opacity);
+      return expected
+        ? opacity === 1 && style.pointerEvents === 'auto'
+        : opacity === 0 && style.pointerEvents === 'none';
+    },
+    visible,
+    { timeout, polling: 20 },
+  );
+}
+
 async function waitForPlaybarTrack(page, expected, timeout = 6000) {
   await page.waitForFunction(
     ({ name, artist, index }) => {
@@ -1407,6 +1436,8 @@ async function runPlaybar() {
     navigation: [],
     pauseResume: null,
     hover: [],
+    timelineVisibility: null,
+    progressControls: null,
     seekSamples: [],
     seekP95Ms: null,
     seekMaxMs: null,
@@ -1620,6 +1651,11 @@ async function runPlaybar() {
       { timeout: 3000, polling: 50 },
     );
     const firstSnapshot = await readPlaybarSnapshot(page);
+    result.progressControls = {
+      playbar: firstSnapshot.playbarProgressCount,
+      focusbar: firstSnapshot.focusbarProgressCount,
+      total: firstSnapshot.progressControlCount,
+    };
     result.coverLoaded =
       firstSnapshot.cover?.kind === 'img' &&
       firstSnapshot.cover.complete === true &&
@@ -1708,7 +1744,8 @@ async function runPlaybar() {
       resumedPaused: (await readPlaybarSnapshot(page)).audio?.paused ?? null,
     };
 
-    // hover time over the progress bar
+    // The timeline is hidden at rest, appears when the playbar is hovered,
+    // disappears after leaving it, and stays visible while focused by keyboard.
     const sliderRect = await page.evaluate(() => {
       const slider = document.querySelector('.playbar__progress');
       if (!(slider instanceof HTMLElement)) return null;
@@ -1723,6 +1760,19 @@ async function runPlaybar() {
     });
     if (sliderRect === null) throw new Error('progress slider missing');
     const sliderY = sliderRect.y + sliderRect.height / 2;
+    await page.mouse.move(960, 400);
+    await waitForPlaybarTimeline(page, false);
+    const hiddenTimeline = await readPlaybarSnapshot(page);
+    const playbarRect = await page.locator('.playbar').boundingBox();
+    if (playbarRect === null) throw new Error('playbar box missing');
+    await page.mouse.move(
+      playbarRect.x + playbarRect.width / 2,
+      playbarRect.y + 22,
+    );
+    await waitForPlaybarTimeline(page, true);
+    const hoveredTimeline = await readPlaybarSnapshot(page);
+
+    // hover time over the progress bar
     for (const ratio of [0.25, 0.5]) {
       const expectedText = formatPlaybarTime(ratio * sliderRect.max);
       await page.mouse.move(sliderRect.x + sliderRect.width * ratio, sliderY);
@@ -1759,6 +1809,24 @@ async function runPlaybar() {
       null,
       { timeout: 1000, polling: 20 },
     );
+    await page.mouse.move(960, 400);
+    await waitForPlaybarTimeline(page, false);
+    const leftTimeline = await readPlaybarSnapshot(page);
+    result.timelineVisibility = {
+      hidden: {
+        opacity: hiddenTimeline.timelineOpacity,
+        pointerEvents: hiddenTimeline.timelinePointerEvents,
+      },
+      hovered: {
+        opacity: hoveredTimeline.timelineOpacity,
+        pointerEvents: hoveredTimeline.timelinePointerEvents,
+      },
+      left: {
+        opacity: leftTimeline.timelineOpacity,
+        pointerEvents: leftTimeline.timelinePointerEvents,
+      },
+      focused: null,
+    };
 
     // page-side seek probe: pointerup on the progress bar to <audio> seeked
     await page.evaluate(() => {
@@ -1810,6 +1878,11 @@ async function runPlaybar() {
       });
 
     const performDrag = async (ratio) => {
+      await page.mouse.move(
+        playbarRect.x + playbarRect.width / 2,
+        playbarRect.y + 22,
+      );
+      await waitForPlaybarTimeline(page, true);
       const rect = await page.evaluate(() => {
         const slider = document.querySelector('.playbar__progress');
         if (!(slider instanceof HTMLElement)) return null;
@@ -1840,6 +1913,15 @@ async function runPlaybar() {
           hoverVisible: hover instanceof HTMLElement ? hover.dataset.visible ?? null : null,
           fillWidth: fill instanceof HTMLElement ? fill.style.width : null,
           audioTime: audio instanceof HTMLAudioElement ? audio.currentTime : null,
+          timelineOpacity: globalThis.getComputedStyle(
+            document.querySelector('.playbar__timeline'),
+          ).opacity,
+          timelinePointerEvents: globalThis.getComputedStyle(
+            document.querySelector('.playbar__timeline'),
+          ).pointerEvents,
+          timelineActive: document
+            .querySelector('.playbar')
+            ?.classList.contains('playbar--timeline-active'),
         };
       });
       await page.mouse.up();
@@ -1891,6 +1973,9 @@ async function runPlaybar() {
         Math.abs(during.now - targetMs) <= 60 &&
         during.hoverText === formatPlaybarTime(targetMs) &&
         during.hoverVisible === 'true' &&
+        Number.parseFloat(during.timelineOpacity) >= 0.99 &&
+        during.timelinePointerEvents === 'auto' &&
+        during.timelineActive === true &&
         typeof deltaMs === 'number' &&
         deltaMs > 0 &&
         deltaMs <= PLAYBAR_SEEK_LIMIT_MS &&
@@ -2014,7 +2099,15 @@ async function runPlaybar() {
     const afterVolumeKey = await readPlaybarSnapshot(page);
 
     const beforeProgressKey = await readPlaybarSnapshot(page);
+    await page.mouse.move(960, 400);
+    await waitForPlaybarTimeline(page, false);
     await page.locator('.playbar__progress').focus();
+    await waitForPlaybarTimeline(page, true);
+    const focusedTimeline = await readPlaybarSnapshot(page);
+    result.timelineVisibility.focused = {
+      opacity: focusedTimeline.timelineOpacity,
+      pointerEvents: focusedTimeline.timelinePointerEvents,
+    };
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(
       (beforeTime) => {
@@ -2408,6 +2501,8 @@ async function runPlaybar() {
       result.initial.cover?.empty === true &&
       result.initial.cover?.text === '♪' &&
       result.initial.audioElements === 0 &&
+      result.initial.timelineOpacity === '0' &&
+      result.initial.timelinePointerEvents === 'none' &&
       first !== null &&
       first.focusMatched === true &&
       first.titleMatchesFocusCard === true &&
@@ -2416,6 +2511,11 @@ async function runPlaybar() {
       first.snapshot.prevDisabled === false &&
       first.snapshot.nextDisabled === false &&
       first.snapshot.toggleLabel === '暂停' &&
+      first.snapshot.timelineOpacity === '0' &&
+      first.snapshot.timelinePointerEvents === 'none' &&
+      result.progressControls?.playbar === 1 &&
+      result.progressControls?.focusbar === 0 &&
+      result.progressControls?.total === 1 &&
       result.coverLoaded === true &&
       result.navigation.length === navSteps.length &&
       result.navigation.every(
@@ -2430,6 +2530,14 @@ async function runPlaybar() {
       result.pauseResume?.resumedPaused === false &&
       result.hover.length === 2 &&
       result.hover.every((entry) => entry.matched) &&
+      result.timelineVisibility?.hidden.opacity === '0' &&
+      result.timelineVisibility?.hidden.pointerEvents === 'none' &&
+      result.timelineVisibility?.hovered.opacity === '1' &&
+      result.timelineVisibility?.hovered.pointerEvents === 'auto' &&
+      result.timelineVisibility?.left.opacity === '0' &&
+      result.timelineVisibility?.left.pointerEvents === 'none' &&
+      result.timelineVisibility?.focused.opacity === '1' &&
+      result.timelineVisibility?.focused.pointerEvents === 'auto' &&
       result.seekSamples.length === PLAYBAR_DRAG_RATIOS.length &&
       result.seekSamples.every((entry) => entry.matched) &&
       result.seekP95Ms !== null &&
