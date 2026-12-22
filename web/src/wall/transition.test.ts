@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { FOCUS_ADVANCE, FOCUS_SCALE } from './focus.ts';
+import type { WallPose } from './layout.ts';
 import {
+  FOCUS_HANDOFF_WEIGHT,
   FOCUS_TRANSITION_MS,
+  alignFocusPose,
+  focusAlignmentRampAt,
   focusAdvanceAt,
   focusAngleAt,
   focusHeightOffsetAt,
   focusScaleAt,
   focusTransitionProgress,
+  settleFocusAlignments,
   settleFocusWeights,
   shortestAngleDelta,
 } from './transition.ts';
@@ -58,14 +63,83 @@ describe('focus interpolation', () => {
     expect([...settleFocusWeights(from, 3, 0.25)]).toEqual([
       [1, 0.5],
       [2, 0.2],
+      [3, FOCUS_HANDOFF_WEIGHT * 0.5],
     ]);
-    expect([...settleFocusWeights(from, 3, 0.5)]).toEqual([]);
-    expect([...settleFocusWeights(from, 3, 0.75)]).toEqual([[3, 0.5]]);
+    expect([...settleFocusWeights(from, 3, 0.5)]).toEqual([[3, FOCUS_HANDOFF_WEIGHT]]);
+    expect([...settleFocusWeights(from, 3, 0.75)]).toEqual([
+      [3, FOCUS_HANDOFF_WEIGHT + (1 - FOCUS_HANDOFF_WEIGHT) * 0.5],
+    ]);
     expect([...settleFocusWeights(from, 3, 1)]).toEqual([[3, 1]]);
     expect([...from]).toEqual([
       [1, 1],
       [2, 0.4],
     ]);
+  });
+
+  it('brings the incoming card into view while the outgoing card returns', () => {
+    const from = new Map([[1, 1]]);
+    expect([...settleFocusAlignments(from, new Map(), 3, 0, 0)]).toEqual([]);
+    expect([...settleFocusAlignments(from, new Map(), 3, 0, 1)]).toEqual([[1, 1]]);
+    const crossing = settleFocusAlignments(from, new Map(), 3, 0.175, 1);
+    expect(crossing.get(1)).toBe(1);
+    expect(crossing.get(3)).toBeCloseTo(0.5, 10);
+    expect([...settleFocusAlignments(from, new Map(), 3, 0.35, 1)]).toEqual([
+      [1, 1],
+      [3, 1],
+    ]);
+    expect([...settleFocusAlignments(from, new Map(), 3, 0.43, 1)]).toEqual([
+      [1, 1],
+      [3, 1],
+    ]);
+    expect([...settleFocusAlignments(from, new Map(), 3, 0.5, 1)]).toEqual([[3, 1]]);
+    expect([...settleFocusAlignments(from, new Map(), 3, 0.75, 1)]).toEqual([[3, 1]]);
+  });
+
+  it('continues from existing focus alignment when a transition is interrupted', () => {
+    const from = new Map([
+      [1, 0.6],
+      [3, 0.2],
+    ]);
+    const alignments = new Map([
+      [1, 0.6],
+      [3, 0.2],
+    ]);
+    expect([...settleFocusAlignments(from, alignments, 3, 0, 0)]).toEqual([
+      [1, 0.6],
+      [3, 0.2],
+    ]);
+    const midway = settleFocusAlignments(from, alignments, 3, 0.175, 1);
+    expect(midway.get(1)).toBe(1);
+    expect(midway.get(3)).toBeCloseTo(0.6, 10);
+    expect([...settleFocusAlignments(from, alignments, 3, 0.5, 1)]).toEqual([[3, 1]]);
+  });
+
+  it('moves a card around the ring toward the current view', () => {
+    const pose: WallPose = {
+      index: 0,
+      row: 0,
+      col: 0,
+      angle: Math.PI,
+      x: 0,
+      y: 0,
+      z: 10,
+      rotationY: -Math.PI,
+      fill: false,
+      track: null,
+    };
+    expect(alignFocusPose(pose, 10, 0, 0)).toBe(pose);
+    expect(alignFocusPose(pose, 10, 0, 0.5)).toMatchObject({
+      x: -10,
+      rotationY: -Math.PI * 1.5,
+    });
+    const aligned = alignFocusPose(pose, 10, 0, 1);
+    expect(aligned.angle).toBeCloseTo(Math.PI * 2, 10);
+    expect(aligned.x).toBeCloseTo(0, 10);
+    expect(aligned.z).toBeCloseTo(-10, 10);
+    expect(aligned.rotationY).toBeCloseTo(-Math.PI * 2, 10);
+    expect(focusAlignmentRampAt(-10)).toBe(0);
+    expect(focusAlignmentRampAt(45)).toBeCloseTo(0.875, 10);
+    expect(focusAlignmentRampAt(90)).toBe(1);
   });
 
   it('maps weights to scale, advance and vertical centering', () => {
