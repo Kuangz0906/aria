@@ -4,6 +4,12 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import type { Vault } from './auth/vault.ts';
 import { createBrokenVault, isVaultError, openVault, resolveVaultDir } from './auth/vault.ts';
+import {
+  openCoverCache,
+  parseCoverCacheMaxBytes,
+  resolveCoverCacheDir,
+} from './cache/cover-cache.ts';
+import type { CoverDiskCache } from './cache/cover-cache.ts';
 import { createAccountsRoute } from './http/accounts.ts';
 import { createCoverRoute } from './http/cover.ts';
 import { health } from './http/health.ts';
@@ -56,9 +62,34 @@ async function loadLibrary(): Promise<LibraryStore> {
   }
 }
 
+async function loadCoverCache(maxBytes: number): Promise<CoverDiskCache | undefined> {
+  if (maxBytes === 0) return undefined;
+  const startedAt = performance.now();
+  try {
+    const cache = await openCoverCache({ dir: resolveCoverCacheDir(dataDir), maxBytes });
+    const stats = cache.stats();
+    const elapsedMs = performance.now() - startedAt;
+    const bytes = (stats.bytes / (1024 * 1024)).toFixed(1);
+    const limit = (stats.maxBytes / (1024 * 1024)).toFixed(0);
+    console.log(
+      `[cover-cache] loaded in ${elapsedMs.toFixed(1)} ms (${stats.entries} entries, ${bytes}/${limit} MiB)`,
+    );
+    return cache;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[cover-cache] failed to load: ${message}`);
+    return undefined;
+  }
+}
+
 const vault = await loadVault();
 const libraryStore = await loadLibrary();
+const coverCache = await loadCoverCache(
+  parseCoverCacheMaxBytes(process.env.MFR_COVER_CACHE_MAX_BYTES),
+);
 const devFakeLogin = process.env.MFR_DEV_FAKE_LOGIN === '1';
+const allowLoopbackCovers =
+  process.env.MFR_DEV_COVER_ALLOW_LOOPBACK === '1' && process.env.NODE_ENV !== 'production';
 const registry = buildRegistry(devFakeLogin);
 
 function buildRegistry(devMode: boolean): ProviderRegistry {
@@ -72,7 +103,7 @@ function buildRegistry(devMode: boolean): ProviderRegistry {
 
 const app = new Hono();
 app.route('/', health);
-app.route('/', createCoverRoute());
+app.route('/', createCoverRoute({ cache: coverCache, allowLoopback: allowLoopbackCovers }));
 app.route('/', providers);
 app.route('/', createLoginRoute({ vault, registry, devFakeLogin }));
 app.route('/', createLibraryRoute({ store: libraryStore, vault, registry }));

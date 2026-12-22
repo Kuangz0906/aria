@@ -37,7 +37,7 @@ const DEFAULT_COVER_CACHE_MAX_BYTES = 500 * 1024 * 1024;
 
 interface CoverDiskCache {
   get(address: CoverCacheAddress): Promise<CachedCover | null>;
-  put(address: CoverCacheAddress, cover: CachedCover): Promise<void>;
+  put(address: CoverCacheAddress, cover: CachedCover): Promise<boolean>;
   stats(): CoverCacheStats;
 }
 
@@ -51,7 +51,7 @@ function openCoverCache(options: {
 
 - `parseCoverCacheMaxBytes` 只接受非负十进制整数；缺省、非数字或负数回退 `DEFAULT_COVER_CACHE_MAX_BYTES`。`0` 表示关闭缓存，不创建目录也不删除已有文件。
 - `openCoverCache` 完成目录校验、索引恢复和超限淘汰。`stats().bytes` 不包含没有元数据的孤儿文件；这些文件会被清理。
-- 磁盘读取失败视为未命中并移除坏条目；磁盘写入失败向调用方抛出，由 HTTP 路由降级处理。
+- `put` 返回是否已落盘；条目超过上限或缓存关闭时返回 `false`。磁盘读取失败视为未命中并移除坏条目；磁盘写入失败向调用方抛出，由 HTTP 路由降级处理。
 
 ## HTTP 路由（`server/src/http/cover.ts`）
 
