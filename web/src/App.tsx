@@ -49,6 +49,7 @@ export function App() {
   const loadWall = useLibraryStore((state) => state.loadWall);
   const probeRef = useRef<WallProbe | null>(null);
   const appliedTracksRef = useRef<readonly WallTrack[] | null>(null);
+  const syncedPlaybackTrackRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearNotice = useCallback(() => {
@@ -100,12 +101,17 @@ export function App() {
       }
       clearNotice();
       setPlayingTrackId(detail.trackId);
-      if (detail.trackId === null) return;
+      if (detail.trackId === null) {
+        syncedPlaybackTrackRef.current = null;
+        return;
+      }
+      if (syncedPlaybackTrackRef.current === detail.trackId) return;
       const probe = probeRef.current;
       if (probe === null) return;
       const index = visibleTracks.findIndex((track) => track.id === detail.trackId);
-      if (index < 0 || probe.focusIndex === index) return;
-      probe.setFocus(index);
+      if (index < 0) return;
+      syncedPlaybackTrackRef.current = detail.trackId;
+      if (probe.focusIndex !== index) probe.setFocus(index);
     };
     window.addEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);
     return () => window.removeEventListener(PLAYBACK_STATE_EVENT, onPlaybackState);

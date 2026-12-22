@@ -11,6 +11,11 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
+function smoothstep(value: number): number {
+  const amount = clamp01(value);
+  return amount * amount * (3 - 2 * amount);
+}
+
 export function focusTransitionProgress(
   elapsedMs: number,
   durationMs = FOCUS_TRANSITION_MS,
@@ -38,14 +43,17 @@ export function settleFocusWeights(
 ): Map<number, number> {
   const amount = clamp01(progress);
   const result = new Map<number, number>();
-  for (const [index, value] of from) {
-    const start = clamp01(value);
-    const end = index === targetIndex ? 1 : 0;
-    const weight = start + (end - start) * amount;
-    if (weight >= WEIGHT_EPSILON) result.set(index, weight);
+  if (amount < 0.5) {
+    const remaining = 1 - smoothstep(amount / 0.5);
+    for (const [index, value] of from) {
+      const weight = clamp01(value) * remaining;
+      if (weight >= WEIGHT_EPSILON) result.set(index, weight);
+    }
+    return result;
   }
-  if (targetIndex !== null && !from.has(targetIndex) && amount >= WEIGHT_EPSILON) {
-    result.set(targetIndex, amount);
+  const entered = smoothstep((amount - 0.5) / 0.5);
+  if (targetIndex !== null && entered >= WEIGHT_EPSILON) {
+    result.set(targetIndex, entered);
   }
   return result;
 }
